@@ -23,8 +23,8 @@
         <spring-kafka.version>3.3.16</spring-kafka.version>
         <postgresql.version>42.7.15</postgresql.version>
         <jackson-bom.version>2.18.13</jackson-bom.version>
-        <jjwt.version>0.12.6</jjwt.version>
-        <clickhouse.version>0.7.1</clickhouse.version>
+        <jjwt.version>0.12.7</jjwt.version>
+        <clickhouse.version>0.7.2</clickhouse.version>
         <testcontainers.version>1.20.4</testcontainers.version>
     </properties>
 
