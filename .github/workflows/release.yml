@@ -74,7 +74,7 @@ jobs:
           java-version: '21'
           cache: maven
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '20'
           cache: npm
@@ -114,7 +114,7 @@ jobs:
           ls -lh release-assets
 
       - name: Upload workflow artifact bundle
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: flowtrace-${{ steps.meta.outputs.version }}-assets
           path: release-assets/
@@ -170,7 +170,7 @@ jobs:
 
       - name: Extract Docker metadata
         id: docker_meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ghcr.io/${{ needs.verify-and-package.outputs.owner_lc }}/${{ matrix.image }}
           tags: |
@@ -179,7 +179,7 @@ jobs:
             type=raw,value=latest,enable=${{ needs.verify-and-package.outputs.is_prerelease == 'false' }}
 
       - name: Build and push image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
