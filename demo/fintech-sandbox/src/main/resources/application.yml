@@ -1,0 +1,44 @@
+server:
+  port: 8090
+
+spring:
+  application:
+    name: checkout-api
+  datasource:
+    url: jdbc:h2:mem:fintech_ledger;DB_CLOSE_DELAY=-1;MODE=PostgreSQL
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:kafka:9092}
+    consumer:
+      group-id: fintech-payment-processor
+      auto-offset-reset: earliest
+    producer:
+      acks: all
+
+flowtrace:
+  enabled: true
+  ingestion-url: ${FLOWTRACE_INGEST_URL:http://flowtrace-ingestion:8081/v1/ingest/events/batch}
+  otlp-url: ${FLOWTRACE_OTLP_URL:http://flowtrace-ingestion:8081/v1/otlp/v1/traces}
+  api-key: ${FLOWTRACE_API_KEY}
+  service-name: ${FLOWTRACE_SERVICE_NAME:checkout-api}
+  service-version: ${FLOWTRACE_SERVICE_VERSION:v2.4.0}
+  git-commit-sha: ${FLOWTRACE_GIT_COMMIT_SHA:a1b2c3d4e5f60718293a4b5c6d7e8f9012345678}
+  sample-rate: 1.0
+  always-sample-errors: true
+  flush-interval: 250ms
+  jdbc:
+    enabled: true
+    include-masked-params: false
+
+demo:
+  traffic:
+    enabled: ${DEMO_TRAFFIC_ENABLED:true}
+    interval-ms: ${DEMO_TRAFFIC_INTERVAL_MS:15000}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

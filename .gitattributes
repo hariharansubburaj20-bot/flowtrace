@@ -1,0 +1,44 @@
+# Default text handling: normalize to LF so Linux CI & containers behave consistently
+* text=auto eol=lf
+
+# Source & config
+*.java text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf
+*.js text eol=lf
+*.jsx text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.xml text eol=lf
+*.sql text eol=lf
+*.md text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.conf text eol=lf
+*.properties text eol=lf
+Dockerfile text eol=lf
+
+# Shell scripts and Maven wrapper must stay LF and executable
+*.sh text eol=lf
+mvnw text eol=lf
+
+# Windows scripts keep CRLF
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary files
+*.jar binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.eot binary
+*.gz binary
+*.zip binary

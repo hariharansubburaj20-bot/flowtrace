@@ -1,0 +1,105 @@
+name: FlowTrace CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  sdk-and-backend:
+    name: SDK, Backend & Demo Sandbox
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Build, test, and install Java 21 SDK
+        working-directory: sdk
+        run: ./mvnw -B clean install
+
+      - name: Build and test Backend modules
+        working-directory: backend
+        run: ./mvnw -B clean verify
+
+      - name: Package Demo FinTech Sandbox against local SDK
+        run: ./sdk/mvnw -B -f demo/fintech-sandbox/pom.xml clean package -DskipTests
+
+  postgres-integration:
+    name: PostgreSQL 16 Testcontainers IT
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Run Flyway, RLS & audit immutability integration tests
+        working-directory: backend
+        run: ./mvnw -B -pl flowtrace-api -am verify -Dgroups=integration -Dtest=PostgresSecurityAndMigrationIT -Dsurefire.failIfNoSpecifiedTests=false
+
+  frontend:
+    name: Frontend Build & Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Type-check and build
+        working-directory: frontend
+        run: npm run build
+
+      - name: Run unit tests
+        working-directory: frontend
+        run: npm test
+
+  guardrails-and-compose:
+    name: Guardrails, Compose & Script Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enforce R5 non-billing guardrail (production code)
+        run: |
+          if grep -RInE \
+            --exclude-dir=test \
+            --exclude-dir=__tests__ \
+            --exclude-dir=target \
+            --exclude-dir=node_modules \
+            --exclude-dir=dist \
+            "BillingPage|/v1/billing|/billing|canManageBilling|stripe|payment_gateway|subscription_plan|billing_period" \
+            backend/ sdk/ frontend/src/; then
+            echo "ERROR: Prohibited billing/payment/subscription reference detected in product code!"
+            exit 1
+          fi
+
+      - name: Validate Docker Compose & shell scripts
+        run: |
+          docker compose -f infra/docker-compose.yml --profile demo config -q
+          bash -n infra/nginx/generate-dev-certs.sh
+          bash -n tests/chaos/chaos-drill.sh
+          bash -n tests/e2e/verify-all.sh
+          bash -n demo/fintech-sandbox/bootstrap/bootstrap.sh
+          bash -n demo/fintech-sandbox/entrypoint.sh

@@ -1,0 +1,335 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: flowtrace-postgres
+    mem_limit: 256m
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-flowtrace}
+      POSTGRES_USER: ${POSTGRES_USER:-flowtrace}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-flowtrace_dev_password}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-flowtrace} -d ${POSTGRES_DB:-flowtrace}"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+      start_period: 10s
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8-alpine
+    container_name: flowtrace-clickhouse
+    mem_limit: 768m
+    environment:
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-flowtrace}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-flowtrace}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-flowtrace_ch_dev}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    ports:
+      - "8123:8123"
+      - "9000:9000"
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+      - ./clickhouse/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ./clickhouse/config.d/memory.xml:/etc/clickhouse-server/config.d/memory.xml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:8123/ping || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: flowtrace-redis
+    mem_limit: 128m
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "96mb", "--maxmemory-policy", "allkeys-lru"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+      start_period: 5s
+
+  kafka:
+    image: apache/kafka:3.8.0
+    container_name: flowtrace-kafka
+    mem_limit: 640m
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_NUM_PARTITIONS: 6
+      KAFKA_HEAP_OPTS: "-Xmx384m -Xms256m"
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 25s
+
+  flowtrace-api:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+      args:
+        MODULE: flowtrace-api
+    container_name: flowtrace-api
+    mem_limit: 384m
+    ports:
+      - "8080:8080"
+    environment:
+      JAVA_TOOL_OPTIONS: "-XX:+UseG1GC -Xmx256m -Xms128m"
+      POSTGRES_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-flowtrace}
+      POSTGRES_USER: ${POSTGRES_USER:-flowtrace}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-flowtrace_dev_password}
+      FLOWTRACE_CLICKHOUSE_URL: jdbc:ch://clickhouse:8123/${CLICKHOUSE_DB:-flowtrace}
+      FLOWTRACE_CLICKHOUSE_USERNAME: ${CLICKHOUSE_USER:-flowtrace}
+      FLOWTRACE_CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-flowtrace_ch_dev}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
+      JWT_SECRET: ${FLOWTRACE_JWT_SECRET:-flowtrace-local-jwt-secret-key-minimum-32-bytes-2026}
+      FLOWTRACE_JWT_SECRET: ${FLOWTRACE_JWT_SECRET:-flowtrace-local-jwt-secret-key-minimum-32-bytes-2026}
+      FLOWTRACE_JWT_EXPIRATION_SECONDS: ${FLOWTRACE_JWT_EXPIRATION_SECONDS:-86400}
+      FLOWTRACE_MASTER_KEY: ${FLOWTRACE_MASTER_KEY:-flowtrace-local-master-aes-key-minimum-32-bytes-2026}
+      FLOWTRACE_LIVETAIL_ENABLED: "true"
+      FLOWTRACE_ALERTING_ENABLED: "true"
+      FLOWTRACE_ALERT_EVAL_MS: ${FLOWTRACE_ALERT_EVAL_MS:-20000}
+      FLOWTRACE_ALLOWED_ORIGINS: ${FLOWTRACE_SECURITY_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost,http://localhost:80,https://localhost,https://localhost:443}
+      FLOWTRACE_SECURITY_ALLOWED_ORIGINS: ${FLOWTRACE_SECURITY_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost,http://localhost:80,https://localhost,https://localhost:443}
+      FLOWTRACE_API_BASE_URL: ${FLOWTRACE_API_BASE_URL:-http://localhost}
+      FLOWTRACE_FRONTEND_URL: ${FLOWTRACE_FRONTEND_URL:-http://localhost}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  flowtrace-ingestion:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+      args:
+        MODULE: flowtrace-ingestion
+    container_name: flowtrace-ingestion
+    mem_limit: 320m
+    ports:
+      - "8081:8081"
+    environment:
+      JAVA_TOOL_OPTIONS: "-XX:+UseG1GC -Xmx192m -Xms96m"
+      POSTGRES_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-flowtrace}
+      POSTGRES_USER: ${POSTGRES_USER:-flowtrace}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-flowtrace_dev_password}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
+      FLOWTRACE_RATE_LIMIT_PER_MIN: ${FLOWTRACE_RATE_LIMIT_PER_MIN:-100000}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      flowtrace-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8081/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 25s
+
+  flowtrace-processor:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+      args:
+        MODULE: flowtrace-processor
+    container_name: flowtrace-processor
+    mem_limit: 320m
+    environment:
+      JAVA_TOOL_OPTIONS: "-XX:+UseG1GC -Xmx192m -Xms96m"
+      CLICKHOUSE_URL: jdbc:ch://clickhouse:8123/${CLICKHOUSE_DB:-flowtrace}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-flowtrace}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-flowtrace_ch_dev}
+      POSTGRES_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-flowtrace}
+      FLOWTRACE_POSTGRES_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-flowtrace}
+      POSTGRES_USER: ${POSTGRES_USER:-flowtrace}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-flowtrace_dev_password}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
+      FLOWTRACE_LAG_COLLECTOR_ENABLED: "true"
+      FLOWTRACE_LAG_COLLECTOR_INTERVAL_MS: ${FLOWTRACE_LAG_COLLECTOR_INTERVAL_MS:-15000}
+      FLOWTRACE_USAGE_ROLLUP_ENABLED: "true"
+      FLOWTRACE_USAGE_ROLLUP_INTERVAL_MS: ${FLOWTRACE_USAGE_ROLLUP_INTERVAL_MS:-15000}
+      FLOWTRACE_PROCESSOR_LIVETAIL_ENABLED: "true"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      flowtrace-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f '/app/app.jar' >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 25s
+
+  flowtrace-web:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+    container_name: flowtrace-web
+    mem_limit: 64m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:80/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: flowtrace-nginx
+    mem_limit: 64m
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      flowtrace-api:
+        condition: service_healthy
+      flowtrace-ingestion:
+        condition: service_healthy
+      flowtrace-web:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:80/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
+
+  # --- One-Command Interactive FinTech Demo Profile (--profile demo) ---
+  demo-stubs:
+    profiles: ["demo"]
+    build:
+      context: ../demo/fintech-sandbox/stubs
+      dockerfile: Dockerfile
+    container_name: flowtrace-demo-stubs
+    mem_limit: 128m
+    ports:
+      - "8095:8095"
+    environment:
+      PORT: "8095"
+      STUBS_INTERNAL_URL: http://demo-stubs:8095
+      STUBS_PUBLIC_URL: http://localhost:8095
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8095/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
+
+  demo-bootstrap:
+    profiles: ["demo"]
+    build:
+      context: ../demo/fintech-sandbox/bootstrap
+      dockerfile: Dockerfile
+    container_name: flowtrace-demo-bootstrap
+    mem_limit: 64m
+    environment:
+      FLOWTRACE_API_URL: http://flowtrace-api:8080
+      FLOWTRACE_INGEST_URL: http://flowtrace-ingestion:8081
+      DEMO_STUBS_URL: http://demo-stubs:8095
+      BOOTSTRAP_ENV_FILE: /bootstrap/demo.env
+    volumes:
+      - demo_bootstrap:/bootstrap
+    depends_on:
+      flowtrace-api:
+        condition: service_healthy
+      flowtrace-ingestion:
+        condition: service_healthy
+      demo-stubs:
+        condition: service_healthy
+    restart: "no"
+
+  demo-fintech-sandbox:
+    profiles: ["demo"]
+    build:
+      context: ..
+      dockerfile: demo/fintech-sandbox/Dockerfile
+    container_name: flowtrace-demo-sandbox
+    mem_limit: 320m
+    ports:
+      - "8090:8090"
+    environment:
+      JAVA_TOOL_OPTIONS: "-XX:+UseG1GC -Xmx224m -Xms96m"
+      BOOTSTRAP_ENV_FILE: /bootstrap/demo.env
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
+      FLOWTRACE_INGEST_URL: http://flowtrace-ingestion:8081/v1/ingest/events/batch
+      FLOWTRACE_OTLP_URL: http://flowtrace-ingestion:8081/v1/otlp/v1/traces
+      DEMO_TRAFFIC_ENABLED: "true"
+      DEMO_TRAFFIC_INTERVAL_MS: "15000"
+    volumes:
+      - demo_bootstrap:/bootstrap:ro
+    depends_on:
+      demo-bootstrap:
+        condition: service_completed_successfully
+      kafka:
+        condition: service_healthy
+      flowtrace-ingestion:
+        condition: service_healthy
+      flowtrace-processor:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8090/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 25s
+
+volumes:
+  postgres_data:
+  clickhouse_data:
+  redis_data:
+  kafka_data:
+  demo_bootstrap:

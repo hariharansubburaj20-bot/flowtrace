@@ -1,0 +1,54 @@
+spring:
+  application:
+    name: flowtrace-processor
+  datasource:
+    url: ${CLICKHOUSE_URL:jdbc:ch://localhost:8123/flowtrace}
+    username: ${CLICKHOUSE_USER:flowtrace}
+    password: ${CLICKHOUSE_PASSWORD:flowtrace_ch_dev}
+    driver-class-name: com.clickhouse.jdbc.ClickHouseDriver
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: ${REDIS_TIMEOUT:500ms}
+      repositories:
+        enabled: false
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: flowtrace-event-processor
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      max-poll-records: 1000
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    listener:
+      type: batch
+      ack-mode: manual_immediate
+      concurrency: 3
+
+flowtrace:
+  postgres:
+    url: ${POSTGRES_URL:jdbc:postgresql://localhost:5432/flowtrace}
+    username: ${POSTGRES_USER:flowtrace}
+    password: ${POSTGRES_PASSWORD:flowtrace_dev_password}
+    driver-class-name: org.postgresql.Driver
+  processor:
+    raw-topic: ${FLOWTRACE_RAW_TOPIC:flowtrace.events.raw}
+    dlq-topic: ${FLOWTRACE_DLQ_TOPIC:flowtrace.events.dlq}
+    scheduling:
+      enabled: ${FLOWTRACE_PROCESSOR_SCHEDULING_ENABLED:true}
+    lag-collector:
+      enabled: ${FLOWTRACE_LAG_COLLECTOR_ENABLED:true}
+      interval-ms: ${FLOWTRACE_LAG_COLLECTOR_INTERVAL_MS:30000}
+      kafka-timeout-ms: ${FLOWTRACE_LAG_KAFKA_TIMEOUT_MS:5000}
+      default-organization-id: ${FLOWTRACE_DEFAULT_ORG_ID:}
+      default-project-id: ${FLOWTRACE_DEFAULT_PROJECT_ID:}
+      fallback-single-project: ${FLOWTRACE_LAG_FALLBACK_SINGLE_PROJECT:true}
+    usage-rollup:
+      enabled: ${FLOWTRACE_USAGE_ROLLUP_ENABLED:true}
+      interval-ms: ${FLOWTRACE_USAGE_ROLLUP_INTERVAL_MS:60000}
+    livetail:
+      enabled: ${FLOWTRACE_PROCESSOR_LIVETAIL_ENABLED:true}
+      publish-timeout-ms: ${FLOWTRACE_LIVETAIL_PUBLISH_TIMEOUT_MS:200}
+      max-events-per-batch: ${FLOWTRACE_LIVETAIL_MAX_EVENTS_PER_BATCH:250}

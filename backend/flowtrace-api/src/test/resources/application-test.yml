@@ -1,0 +1,27 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:flowtrace_test;MODE=PostgreSQL;DB_CLOSE_DELAY=-1
+    username: sa
+    password:
+    driver-class-name: org.h2.Driver
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.H2Dialect
+  flyway:
+    enabled: false
+  data:
+    redis:
+      repositories:
+        enabled: false
+  kafka:
+    listener:
+      auto-startup: false
+
+flowtrace:
+  livetail:
+    enabled: false
+  alerting:
+    enabled: false

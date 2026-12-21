@@ -1,0 +1,40 @@
+server:
+  port: ${SERVER_PORT:8081}
+  compression:
+    enabled: true
+
+spring:
+  application:
+    name: flowtrace-ingestion
+  datasource:
+    url: ${POSTGRES_URL:jdbc:postgresql://localhost:5432/flowtrace}
+    username: ${POSTGRES_USER:flowtrace}
+    password: ${POSTGRES_PASSWORD:flowtrace_dev_password}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: 1
+      retries: 3
+      batch-size: 65536
+      properties:
+        linger.ms: 15
+        compression.type: lz4
+
+flowtrace:
+  ingestion:
+    raw-topic: ${FLOWTRACE_RAW_TOPIC:flowtrace.events.raw}
+    dlq-topic: ${FLOWTRACE_DLQ_TOPIC:flowtrace.events.dlq}
+    max-events-per-minute-per-project: ${FLOWTRACE_RATE_LIMIT_PER_MIN:100000}
+    max-batch-size: 500
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics

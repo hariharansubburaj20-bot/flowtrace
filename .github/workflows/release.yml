@@ -1,0 +1,191 @@
+name: FlowTrace Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build and package artifacts without publishing a GitHub Release or pushing images'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  verify-and-package:
+    name: Verify, Package & Publish Release Assets
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      is_tag: ${{ steps.meta.outputs.is_tag }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      owner_lc: ${{ steps.meta.outputs.owner_lc }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve release metadata and validate versions
+        id: meta
+        run: |
+          OWNER_LC=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')
+          echo "owner_lc=${OWNER_LC}" >> "$GITHUB_OUTPUT"
+
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#v}"
+            echo "is_tag=true" >> "$GITHUB_OUTPUT"
+          else
+            VERSION=$(node -p "require('./frontend/package.json').version")
+            TAG="v${VERSION}"
+            echo "is_tag=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [[ "${VERSION}" == *-* ]]; then
+            echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+          FRONTEND_VER=$(node -p "require('./frontend/package.json').version")
+          BACKEND_VER=$(python3 -c "import xml.etree.ElementTree as ET; r=ET.parse('backend/pom.xml').getroot(); ns={'m':'http://maven.apache.org/POM/4.0.0'}; print(r.find('m:version',ns).text)")
+          SDK_VER=$(python3 -c "import xml.etree.ElementTree as ET; r=ET.parse('sdk/pom.xml').getroot(); ns={'m':'http://maven.apache.org/POM/4.0.0'}; print(r.find('m:version',ns).text)")
+          DEMO_VER=$(python3 -c "import xml.etree.ElementTree as ET; r=ET.parse('demo/fintech-sandbox/pom.xml').getroot(); ns={'m':'http://maven.apache.org/POM/4.0.0'}; print(r.find('m:version',ns).text)")
+
+          echo "Release version=${VERSION} | backend=${BACKEND_VER} | sdk=${SDK_VER} | demo=${DEMO_VER} | frontend=${FRONTEND_VER}"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            for V in "${BACKEND_VER}" "${SDK_VER}" "${DEMO_VER}" "${FRONTEND_VER}"; do
+              if [[ "${V}" != "${VERSION}" ]]; then
+                echo "ERROR: Version mismatch (${V} != ${VERSION}) for tag ${TAG}"
+                exit 1
+              fi
+            done
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build, test, and install SDK
+        working-directory: sdk
+        run: ./mvnw -B clean install
+
+      - name: Build and test Backend
+        working-directory: backend
+        run: ./mvnw -B clean verify
+
+      - name: Package Demo FinTech Sandbox
+        run: ./sdk/mvnw -B -f demo/fintech-sandbox/pom.xml clean package -DskipTests
+
+      - name: Build and test Frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+          npm test
+
+      - name: Stage release artifacts and SHA-256 checksums
+        run: |
+          V="${{ steps.meta.outputs.version }}"
+          mkdir -p release-assets
+          cp backend/flowtrace-api/target/flowtrace-api-${V}.jar release-assets/
+          cp backend/flowtrace-ingestion/target/flowtrace-ingestion-${V}.jar release-assets/
+          cp backend/flowtrace-processor/target/flowtrace-processor-${V}.jar release-assets/
+          cp sdk/flowtrace-sdk-core/target/flowtrace-sdk-core-${V}.jar release-assets/
+          cp sdk/flowtrace-sdk-spring-boot-starter/target/flowtrace-sdk-spring-boot-starter-${V}.jar release-assets/
+          cp sdk/flowtrace-sdk-kafka/target/flowtrace-sdk-kafka-${V}.jar release-assets/
+          cp demo/fintech-sandbox/target/fintech-sandbox-${V}.jar release-assets/flowtrace-fintech-sandbox-${V}.jar
+          tar -czf release-assets/flowtrace-web-${V}.tar.gz -C frontend/dist .
+          (cd release-assets && sha256sum * > flowtrace-checksums-sha256.txt)
+          ls -lh release-assets
+
+      - name: Upload workflow artifact bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: flowtrace-${{ steps.meta.outputs.version }}-assets
+          path: release-assets/
+
+      - name: Publish GitHub Release
+        if: steps.meta.outputs.is_tag == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          prerelease: ${{ steps.meta.outputs.is_prerelease == 'true' }}
+          files: release-assets/*
+
+  docker-publish:
+    name: Build & Push Docker Images (${{ matrix.image }})
+    needs: verify-and-package
+    if: needs.verify-and-package.outputs.is_tag == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: flowtrace-api
+            context: backend
+            dockerfile: backend/Dockerfile
+            build_args: MODULE=flowtrace-api
+          - image: flowtrace-ingestion
+            context: backend
+            dockerfile: backend/Dockerfile
+            build_args: MODULE=flowtrace-ingestion
+          - image: flowtrace-processor
+            context: backend
+            dockerfile: backend/Dockerfile
+            build_args: MODULE=flowtrace-processor
+          - image: flowtrace-web
+            context: frontend
+            dockerfile: frontend/Dockerfile
+            build_args: ''
+          - image: flowtrace-fintech-sandbox
+            context: .
+            dockerfile: demo/fintech-sandbox/Dockerfile
+            build_args: ''
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: docker_meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ needs.verify-and-package.outputs.owner_lc }}/${{ matrix.image }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ needs.verify-and-package.outputs.is_prerelease == 'false' }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          build-args: ${{ matrix.build_args }}
+          push: true
+          tags: ${{ steps.docker_meta.outputs.tags }}
+          labels: ${{ steps.docker_meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}

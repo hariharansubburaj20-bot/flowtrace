@@ -1,0 +1,13 @@
+<clickhouse>
+    <!-- Memory caps tuned for constrained local Docker Desktop (~3.7 GiB total RAM) -->
+    <max_server_memory_usage>603979776</max_server_memory_usage>
+    <max_server_memory_usage_to_ram_ratio>0.75</max_server_memory_usage_to_ram_ratio>
+    <mark_cache_size>67108864</mark_cache_size>
+    <uncompressed_cache_size>67108864</uncompressed_cache_size>
+    <max_concurrent_queries>32</max_concurrent_queries>
+    <profiles>
+        <default>
+            <max_memory_usage>268435456</max_memory_usage>
+        </default>
+    </profiles>
+</clickhouse>
