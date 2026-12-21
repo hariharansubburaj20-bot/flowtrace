@@ -141,7 +141,7 @@ updates:
     ignore:
       - dependency-name: 'node'
         versions: ['>= 23']
-      - dependency-name: 'nginx'
+      - dependency-name: 'nginxinc/nginx-unprivileged'
         update-types: ['version-update:semver-major', 'version-update:semver-minor']
 
   - package-ecosystem: docker
