@@ -17,7 +17,7 @@ jobs:
     name: Secret & Key Hygiene Check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Reject tracked env or private key files
         run: |
@@ -33,7 +33,7 @@ jobs:
     name: Trivy Vulnerability & Misconfig Scan
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Run Trivy filesystem scan
         uses: aquasecurity/trivy-action@v0.36.0
@@ -50,7 +50,7 @@ jobs:
     name: Frontend Dependency Audit
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
