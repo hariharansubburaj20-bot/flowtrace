@@ -11,7 +11,7 @@ COPY flowtrace-processor/pom.xml flowtrace-processor/
 COPY . .
 RUN --mount=type=cache,target=/root/.m2 mvn -B -pl ${MODULE} -am clean package -DskipTests
 
-FROM eclipse-temurin:21-jre-alpine
+FROM eclipse-temurin:25-jre-alpine
 ARG MODULE=flowtrace-api
 RUN apk add --no-cache curl procps \
     && addgroup -S flowtrace && adduser -S flowtrace -G flowtrace
