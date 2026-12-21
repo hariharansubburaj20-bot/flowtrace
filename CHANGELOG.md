@@ -3,6 +3,24 @@
 All notable changes to FlowTrace are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-22
+
+Security, container hardening, and CI/CD maintenance release.
+
+### Security
+- Upgraded `spring-boot-starter-parent` `3.4.2` → `3.5.16` (`CVE-2026-22731`, `CVE-2026-22733`).
+- Upgraded `spring-kafka` `3.3.1/3.3.2` → `3.3.16` (`CVE-2026-41731`).
+- Upgraded `org.postgresql:postgresql` `42.7.5` → `42.7.15` (`CVE-2025-49146`, `CVE-2026-42198`, `CVE-2026-54291`).
+- Upgraded `jackson-bom` / `jackson-databind` `2.18.2` → `2.18.13` (`CVE-2026-54512`, `CVE-2026-54513`, `CVE-2026-68497`, `CVE-2026-91776`, `CVE-2026-91777`).
+- Upgraded `react-router-dom` `6.x` → `7.18.8` (`CVE-2026-139998`; `npm audit --omit=dev` now reports 0 vulnerabilities).
+- Hardened `demo/fintech-sandbox/bootstrap/Dockerfile`, `demo/fintech-sandbox/stubs/Dockerfile`, and `frontend/Dockerfile` (`nginxinc/nginx-unprivileged:1.27-alpine` on port `8080`, explicit `USER nginx`) to run non-root (0 Trivy `DS-0002` findings).
+- Enabled strict Trivy (`exit-code: 1`) and `npm audit --omit=dev --audit-level=high` CI gates, Dependabot vulnerability alerts, and automated security updates.
+
+### Changed
+- Upgraded `org.slf4j:slf4j-api` (`sdk/`) `2.0.16` → `2.0.20`.
+- Upgraded GitHub Actions: `aquasecurity/trivy-action@v0.36.0`, `actions/checkout@v7`, `actions/setup-java@v6`, `docker/setup-buildx-action@v4`, `docker/login-action@v4`.
+- Updated `.github/dependabot.yml` to group minor/patch updates per ecosystem and keep core runtimes/frameworks on stable LTS tracks.
+
 ## [0.1.0] - 2026-12-22
 
 Initial SaaS release covering Stages 1–3 of the FlowTrace roadmap (excluding payment gateway, billing, and subscription functionality).

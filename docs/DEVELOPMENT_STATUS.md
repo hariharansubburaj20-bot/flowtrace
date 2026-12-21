@@ -1,6 +1,6 @@
 # FlowTrace Development Status
 
-## Current Release: `v0.1.0` (Stages 1–3 Complete, Excluding Billing/Payments)
+## Current Release: `v0.1.1` (Stages 1–3 Complete, CVE-Patched & Non-Root Hardened, No Billing/Payments)
 
 ### Completed Milestones
 - [x] **Stage 1 — Core Foundation, Operational Workers & Demo Sandbox**:

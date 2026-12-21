@@ -4,12 +4,12 @@ import { Check, Copy, ShieldCheck } from 'lucide-react';
 const MAVEN_SNIPPET = `<dependency>
   <groupId>io.flowtrace</groupId>
   <artifactId>flowtrace-sdk-spring-boot-starter</artifactId>
-  <version>0.1.0</version>
+  <version>0.1.1</version>
 </dependency>
 <dependency>
   <groupId>io.flowtrace</groupId>
   <artifactId>flowtrace-sdk-kafka</artifactId>
-  <version>0.1.0</version>
+  <version>0.1.1</version>
 </dependency>`;
 
 const YAML_SNIPPET = `flowtrace:
