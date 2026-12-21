@@ -1,6 +1,6 @@
 # Multi-stage Java 21 production image for FlowTrace backend services
 # Build with: docker build --build-arg MODULE=flowtrace-api -t flowtrace-api ./backend
-FROM maven:3.9.9-eclipse-temurin-21-alpine AS build
+FROM maven:3.9-eclipse-temurin-26-alpine AS build
 ARG MODULE=flowtrace-api
 WORKDIR /workspace
 COPY pom.xml .
