@@ -21,7 +21,7 @@
         <java.version>21</java.version>
         <maven.compiler.release>21</maven.compiler.release>
         <jjwt.version>0.12.6</jjwt.version>
-        <clickhouse.version>0.7.1</clickhouse.version>
+        <clickhouse.version>0.11.3</clickhouse.version>
         <testcontainers.version>1.20.4</testcontainers.version>
     </properties>
 
