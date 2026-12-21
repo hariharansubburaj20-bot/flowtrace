@@ -2,72 +2,173 @@ version: 2
 updates:
   - package-ecosystem: maven
     directory: /backend
+    open-pull-requests-limit: 5
     schedule:
       interval: weekly
       day: monday
     labels:
       - dependencies
       - backend
+    groups:
+      backend-minor-patch:
+        patterns:
+          - '*'
+        update-types:
+          - minor
+          - patch
+    ignore:
+      - dependency-name: 'org.springframework.boot:*'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'org.springframework.kafka:*'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'com.fasterxml.jackson*'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+      - dependency-name: 'com.google.protobuf:*'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'com.clickhouse:*'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+      - dependency-name: 'org.apache.maven:*'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+      - dependency-name: 'io.jsonwebtoken:*'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
 
   - package-ecosystem: maven
     directory: /sdk
+    open-pull-requests-limit: 5
     schedule:
       interval: weekly
       day: monday
     labels:
       - dependencies
       - sdk
+    groups:
+      sdk-minor-patch:
+        patterns:
+          - '*'
+        update-types:
+          - minor
+          - patch
+    ignore:
+      - dependency-name: 'org.springframework.boot:*'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'org.springframework.kafka:*'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'com.fasterxml.jackson*'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+      - dependency-name: 'org.junit.jupiter:*'
+        update-types: ['version-update:semver-major']
 
   - package-ecosystem: maven
     directory: /demo/fintech-sandbox
+    open-pull-requests-limit: 5
     schedule:
       interval: weekly
       day: monday
     labels:
       - dependencies
       - demo
+    groups:
+      demo-minor-patch:
+        patterns:
+          - '*'
+        update-types:
+          - minor
+          - patch
+    ignore:
+      - dependency-name: 'org.springframework.boot:*'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'org.springframework.kafka:*'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'com.fasterxml.jackson*'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
 
   - package-ecosystem: npm
     directory: /frontend
+    open-pull-requests-limit: 5
     schedule:
       interval: weekly
       day: monday
     labels:
       - dependencies
       - frontend
+    groups:
+      frontend-minor-patch:
+        patterns:
+          - '*'
+        update-types:
+          - minor
+          - patch
+    ignore:
+      - dependency-name: 'react'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'react-dom'
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@types/react*'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'vite'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'tailwindcss'
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@testing-library/jest-dom'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'lucide-react'
+        update-types: ['version-update:semver-major']
 
   - package-ecosystem: docker
     directory: /backend
+    open-pull-requests-limit: 3
     schedule:
       interval: weekly
       day: monday
     labels:
       - dependencies
       - docker
+    ignore:
+      - dependency-name: 'eclipse-temurin'
+        versions: ['>= 22']
+      - dependency-name: 'maven'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
 
   - package-ecosystem: docker
     directory: /frontend
+    open-pull-requests-limit: 3
     schedule:
       interval: weekly
       day: monday
     labels:
       - dependencies
       - docker
+    ignore:
+      - dependency-name: 'node'
+        versions: ['>= 23']
+      - dependency-name: 'nginxinc/nginx-unprivileged'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
 
   - package-ecosystem: docker
     directory: /demo/fintech-sandbox
+    open-pull-requests-limit: 3
     schedule:
       interval: weekly
       day: monday
     labels:
       - dependencies
       - docker
+    ignore:
+      - dependency-name: 'eclipse-temurin'
+        versions: ['>= 22']
+      - dependency-name: 'maven'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
 
   - package-ecosystem: github-actions
     directory: /
+    open-pull-requests-limit: 5
     schedule:
       interval: weekly
       day: monday
     labels:
       - dependencies
       - ci
+    groups:
+      github-actions:
+        patterns:
+          - '*'
