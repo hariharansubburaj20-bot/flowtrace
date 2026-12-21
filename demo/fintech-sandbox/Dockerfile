@@ -9,7 +9,7 @@ RUN mvn -B -f /workspace/sdk/pom.xml install -DskipTests
 COPY demo/fintech-sandbox /workspace/demo
 RUN mvn -B -f /workspace/demo/pom.xml clean package -DskipTests
 
-FROM eclipse-temurin:21-jre-alpine
+FROM eclipse-temurin:25-jre-alpine
 RUN apk add --no-cache curl \
     && addgroup -S sandbox && adduser -S sandbox -G sandbox
 USER sandbox
