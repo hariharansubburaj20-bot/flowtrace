@@ -148,8 +148,8 @@ class PostgresSecurityAndMigrationIT {
                     """.formatted(ORG_A, PROJECT_A));
 
             st.execute("""
-                    INSERT INTO sso_configs (id, organization_id, provider_type, email_domain, issuer_url, sso_login_url) VALUES
-                      ('88888888-8888-8888-8888-888888888810', '%s', 'OIDC', 'alpha.io', 'http://127.0.0.1:9999', 'http://127.0.0.1:9999/auth')
+                    INSERT INTO sso_configs (id, organization_id, provider_type, email_domain, issuer_url, sso_login_url, enabled) VALUES
+                      ('88888888-8888-8888-8888-888888888810', '%s', 'OIDC', 'alpha.io', 'http://127.0.0.1:9999', 'http://127.0.0.1:9999/auth', TRUE)
                     """.formatted(ORG_A));
 
             st.execute("""
