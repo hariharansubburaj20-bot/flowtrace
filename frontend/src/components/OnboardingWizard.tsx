@@ -62,7 +62,7 @@ export function OnboardingWizard({
 <dependency>
   <groupId>io.flowtrace</groupId>
   <artifactId>flowtrace-sdk-spring-boot-starter</artifactId>
-  <version>0.1.1</version>
+  <version>0.2.0</version>
 </dependency>
 
 # application.yml

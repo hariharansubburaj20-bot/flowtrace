@@ -60,19 +60,20 @@ class PostgresSecurityAndMigrationIT {
 
     @BeforeAll
     static void migrateAndSeed() throws SQLException {
+        // Provision non-superuser application role BEFORE Flyway V4 so conditional grants in V4 apply
+        // (mirrors infra/postgres/init.sql + Compose startup ordering).
+        try (Connection conn = ownerConnection(); Statement st = conn.createStatement()) {
+            st.execute("CREATE ROLE flowtrace_app LOGIN PASSWORD 'flowtrace_app_pw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS");
+        }
+
         MigrateResult result = Flyway.configure()
                 .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
                 .locations("classpath:db/migration")
                 .load()
                 .migrate();
-        assertThat(result.migrationsExecuted).isEqualTo(3);
+        assertThat(result.migrationsExecuted).isEqualTo(4);
 
         try (Connection conn = ownerConnection(); Statement st = conn.createStatement()) {
-            // Non-superuser application role so PostgreSQL RLS policies are enforced (owners/superusers bypass RLS)
-            st.execute("CREATE ROLE flowtrace_app LOGIN PASSWORD 'flowtrace_app_pw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS");
-            st.execute("GRANT USAGE ON SCHEMA public TO flowtrace_app");
-            st.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO flowtrace_app");
-
             // Seed Org A, Org B, User A, Projects, and one row in every V1 + V2 RLS table for Org A
             st.execute("""
                     INSERT INTO organizations (id, name, slug) VALUES
@@ -186,7 +187,136 @@ class PostgresSecurityAndMigrationIT {
             assertThat(rs.getString("version")).isEqualTo("3");
             assertThat(rs.getBoolean("success")).isTrue();
 
+            assertThat(rs.next()).isTrue();
+            assertThat(rs.getString("version")).isEqualTo("4");
+            assertThat(rs.getBoolean("success")).isTrue();
+
             assertThat(rs.next()).isFalse();
+        }
+    }
+
+    @Test
+    void shouldEnableForceRowLevelSecurityAndFailClosedWhenOrgContextUnsetOrEmpty() throws SQLException {
+        try (Connection owner = ownerConnection();
+             PreparedStatement ps = owner.prepareStatement(
+                     "SELECT relrowsecurity, relforcerowsecurity FROM pg_class c "
+                             + "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                             + "WHERE n.nspname = 'public' AND c.relname = ?")) {
+            for (String table : RLS_TABLES) {
+                ps.setString(1, table);
+                try (ResultSet rs = ps.executeQuery()) {
+                    assertThat(rs.next()).as("Table %s exists", table).isTrue();
+                    assertThat(rs.getBoolean("relrowsecurity")).as("RLS enabled on %s", table).isTrue();
+                    assertThat(rs.getBoolean("relforcerowsecurity")).as("FORCE RLS enabled on %s", table).isTrue();
+                }
+            }
+        }
+
+        try (Connection appConn = DriverManager.getConnection(POSTGRES.getJdbcUrl(), "flowtrace_app", "flowtrace_app_pw")) {
+            // Unset (NULL) fails closed
+            for (String table : RLS_TABLES) {
+                assertThat(countOrgRows(appConn, table, ORG_A))
+                        .as("Unset app.current_org_id must return 0 rows on %s", table)
+                        .isZero();
+            }
+            assertRlsInsertBlocked(appConn,
+                    "INSERT INTO projects (id, organization_id, name) VALUES (?, ?, 'NoCtx')",
+                    UUID.randomUUID(), ORG_A);
+
+            // Empty string ('') fails closed
+            try (PreparedStatement setEmpty = appConn.prepareStatement("SELECT set_config('app.current_org_id', '', false)")) {
+                setEmpty.execute();
+            }
+            for (String table : RLS_TABLES) {
+                assertThat(countOrgRows(appConn, table, ORG_A))
+                        .as("Empty app.current_org_id must return 0 rows on %s", table)
+                        .isZero();
+            }
+
+            // Transaction-local set_config(..., true) does NOT leak across transactions on same pooled connection
+            appConn.setAutoCommit(false);
+            try (PreparedStatement ps = appConn.prepareStatement("SELECT set_config('app.current_org_id', ?, true)")) {
+                ps.setString(1, ORG_A.toString());
+                ps.execute();
+            }
+            assertThat(countOrgRows(appConn, "projects", ORG_A)).isEqualTo(1);
+            appConn.commit();
+            assertThat(countOrgRows(appConn, "projects", ORG_A))
+                    .as("Transaction-local app.current_org_id must reset after commit")
+                    .isZero();
+            appConn.setAutoCommit(true);
+
+            // Malformed UUID fails closed with error
+            try (PreparedStatement setBad = appConn.prepareStatement("SELECT set_config('app.current_org_id', 'not-a-uuid', false)")) {
+                setBad.execute();
+            }
+            assertThatThrownBy(() -> countOrgRows(appConn, "projects", ORG_A))
+                    .isInstanceOf(SQLException.class);
+        }
+    }
+
+    @Test
+    void shouldEnforceLeastPrivilegeAndExposeOnlyNarrowSecurityDefinerLookups() throws SQLException {
+        try (Connection appConn = DriverManager.getConnection(POSTGRES.getJdbcUrl(), "flowtrace_app", "flowtrace_app_pw")) {
+            // flowtrace_app cannot read flyway_schema_history
+            assertThatThrownBy(() -> {
+                try (Statement st = appConn.createStatement()) {
+                    st.executeQuery("SELECT COUNT(*) FROM flyway_schema_history");
+                }
+            }).isInstanceOf(SQLException.class)
+                    .satisfies(ex -> assertThat(((SQLException) ex).getSQLState()).isEqualTo("42501"));
+
+            // flowtrace_app cannot UPDATE or DELETE audit_logs (revoked privilege, SQLState 42501)
+            assertThatThrownBy(() -> {
+                try (PreparedStatement ps = appConn.prepareStatement("UPDATE audit_logs SET action = 'X' WHERE id = ?")) {
+                    ps.setObject(1, AUDIT_LOG_A);
+                    ps.executeUpdate();
+                }
+            }).isInstanceOf(SQLException.class)
+                    .satisfies(ex -> assertThat(((SQLException) ex).getSQLState()).isEqualTo("42501"));
+
+            // SECURITY DEFINER lookups work even when app.current_org_id is unset/empty
+            try (PreparedStatement ps = appConn.prepareStatement(
+                    "SELECT organization_id, project_id FROM public.lookup_api_key_by_hash(?)")) {
+                ps.setString(1, "hash-alpha-001");
+                try (ResultSet rs = ps.executeQuery()) {
+                    assertThat(rs.next()).isTrue();
+                    assertThat(rs.getObject("organization_id", UUID.class)).isEqualTo(ORG_A);
+                    assertThat(rs.getObject("project_id", UUID.class)).isEqualTo(PROJECT_A);
+                    assertThat(rs.next()).isFalse();
+                }
+                ps.setString(1, "hash-unknown");
+                try (ResultSet rs = ps.executeQuery()) {
+                    assertThat(rs.next()).isFalse();
+                }
+            }
+
+            try (PreparedStatement ps = appConn.prepareStatement(
+                    "SELECT organization_id, provider_type, email_domain FROM public.lookup_enabled_sso_by_domain(?)")) {
+                ps.setString(1, "ALPHA.IO");
+                try (ResultSet rs = ps.executeQuery()) {
+                    assertThat(rs.next()).isTrue();
+                    assertThat(rs.getObject("organization_id", UUID.class)).isEqualTo(ORG_A);
+                    assertThat(rs.getString("provider_type")).isEqualTo("OIDC");
+                    assertThat(rs.getString("email_domain")).isEqualTo("alpha.io");
+                }
+            }
+
+            try (Statement st = appConn.createStatement();
+                 ResultSet rs = st.executeQuery("SELECT organization_id, project_id, consumer_group, topic_pattern FROM public.list_project_kafka_mappings_for_collector()")) {
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getObject("organization_id", UUID.class)).isEqualTo(ORG_A);
+                assertThat(rs.getString("consumer_group")).isEqualTo("alpha-cg");
+            }
+
+            try (Statement st = appConn.createStatement();
+                 ResultSet rs = st.executeQuery("SELECT organization_id, id FROM public.list_projects_for_lag_fallback()")) {
+                int count = 0;
+                while (rs.next()) {
+                    count++;
+                }
+                assertThat(count).isEqualTo(2);
+            }
         }
     }
 

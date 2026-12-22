@@ -12,4 +12,6 @@ public interface AlertRuleRepository extends JpaRepository<AlertRule, UUID> {
     Optional<AlertRule> findByIdAndOrganizationIdAndProjectId(UUID id, UUID organizationId, UUID projectId);
 
     List<AlertRule> findByEnabledTrue();
+
+    List<AlertRule> findByOrganizationIdAndEnabledTrue(UUID organizationId);
 }

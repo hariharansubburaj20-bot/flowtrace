@@ -16,6 +16,10 @@ import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.List;
 import java.util.UUID;
 
@@ -142,11 +146,14 @@ class UsageMeteringRollupJobTest {
     }
 
     @Test
-    void shouldLoadProcessorApplicationContextWithObjectMapperBean() {
+    void shouldLoadProcessorApplicationContextWithObjectMapperBeanAndActuatorEndpoints() throws Exception {
         try (ConfigurableApplicationContext ctx = new SpringApplicationBuilder(FlowTraceProcessorApplication.class)
                 .run(
+                        "--server.port=0",
                         "--spring.kafka.listener.auto-startup=false",
-                        "--flowtrace.processor.scheduling.enabled=false"
+                        "--flowtrace.processor.scheduling.enabled=false",
+                        "--management.health.db.enabled=false",
+                        "--management.health.redis.enabled=false"
                 )) {
             assertThat(ctx.getBean(ObjectMapper.class)).isNotNull();
             assertThat(ctx.getBean(EventStreamConsumer.class)).isNotNull();
@@ -154,6 +161,24 @@ class UsageMeteringRollupJobTest {
             assertThat(ctx.getBean(KafkaLagCollectorJob.class)).isNotNull();
             assertThat(ctx.getBean(UsageMeteringRollupJob.class)).isNotNull();
             assertThat(ctx.getBean(RedisLiveTailPublisher.class)).isNotNull();
+
+            String port = ctx.getEnvironment().getProperty("local.server.port");
+            assertThat(port).isNotBlank();
+            HttpClient client = HttpClient.newHttpClient();
+
+            HttpResponse<String> healthResp = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/actuator/health")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()
+            );
+            assertThat(healthResp.statusCode()).isEqualTo(200);
+            assertThat(healthResp.body()).contains("\"status\":\"UP\"");
+
+            HttpResponse<String> promResp = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/actuator/prometheus")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()
+            );
+            assertThat(promResp.statusCode()).isEqualTo(200);
+            assertThat(promResp.body()).contains("jvm_");
         }
     }
 

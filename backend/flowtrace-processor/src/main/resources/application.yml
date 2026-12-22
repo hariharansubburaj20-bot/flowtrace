@@ -1,3 +1,6 @@
+server:
+  port: ${SERVER_PORT:8082}
+
 spring:
   application:
     name: flowtrace-processor
@@ -30,8 +33,8 @@ spring:
 flowtrace:
   postgres:
     url: ${POSTGRES_URL:jdbc:postgresql://localhost:5432/flowtrace}
-    username: ${POSTGRES_USER:flowtrace}
-    password: ${POSTGRES_PASSWORD:flowtrace_dev_password}
+    username: ${POSTGRES_APP_USER:${POSTGRES_USER:flowtrace}}
+    password: ${POSTGRES_APP_PASSWORD:${POSTGRES_PASSWORD:flowtrace_dev_password}}
     driver-class-name: org.postgresql.Driver
   processor:
     raw-topic: ${FLOWTRACE_RAW_TOPIC:flowtrace.events.raw}
@@ -52,3 +55,9 @@ flowtrace:
       enabled: ${FLOWTRACE_PROCESSOR_LIVETAIL_ENABLED:true}
       publish-timeout-ms: ${FLOWTRACE_LIVETAIL_PUBLISH_TIMEOUT_MS:200}
       max-events-per-batch: ${FLOWTRACE_LIVETAIL_MAX_EVENTS_PER_BATCH:250}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus

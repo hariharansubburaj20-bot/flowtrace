@@ -3,6 +3,8 @@ package io.flowtrace.api.alerting;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.flowtrace.api.crypto.SecretsEncryptionService;
+import io.flowtrace.api.security.OutboundUrlValidator;
+import io.flowtrace.api.security.RlsContextHelper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -11,8 +13,9 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestTemplate;
 
@@ -38,13 +41,28 @@ public class AlertWebhookDispatcher {
     private final AlertDeliveryRepository deliveryRepository;
     private final ObjectMapper objectMapper;
     private final RestTemplate restTemplate;
+    private final OutboundUrlValidator outboundUrlValidator;
+    private final RlsContextHelper rlsContextHelper;
+    private final TransactionTemplate writeTransactionTemplate;
 
     @Autowired
     public AlertWebhookDispatcher(
             SecretsEncryptionService encryptionService,
             AlertDeliveryRepository deliveryRepository,
+            ObjectMapper objectMapper,
+            OutboundUrlValidator outboundUrlValidator,
+            RlsContextHelper rlsContextHelper,
+            PlatformTransactionManager transactionManager) {
+        this(encryptionService, deliveryRepository, objectMapper, createBoundedRestTemplate(),
+                outboundUrlValidator, rlsContextHelper, transactionManager);
+    }
+
+    public AlertWebhookDispatcher(
+            SecretsEncryptionService encryptionService,
+            AlertDeliveryRepository deliveryRepository,
             ObjectMapper objectMapper) {
-        this(encryptionService, deliveryRepository, objectMapper, createBoundedRestTemplate());
+        this(encryptionService, deliveryRepository, objectMapper, createBoundedRestTemplate(),
+                new OutboundUrlValidator(""), null, null);
     }
 
     public AlertWebhookDispatcher(
@@ -52,10 +70,25 @@ public class AlertWebhookDispatcher {
             AlertDeliveryRepository deliveryRepository,
             ObjectMapper objectMapper,
             RestTemplate restTemplate) {
+        this(encryptionService, deliveryRepository, objectMapper, restTemplate,
+                new OutboundUrlValidator(""), null, null);
+    }
+
+    public AlertWebhookDispatcher(
+            SecretsEncryptionService encryptionService,
+            AlertDeliveryRepository deliveryRepository,
+            ObjectMapper objectMapper,
+            RestTemplate restTemplate,
+            OutboundUrlValidator outboundUrlValidator,
+            RlsContextHelper rlsContextHelper,
+            PlatformTransactionManager transactionManager) {
         this.encryptionService = encryptionService;
         this.deliveryRepository = deliveryRepository;
         this.objectMapper = objectMapper;
         this.restTemplate = restTemplate;
+        this.outboundUrlValidator = outboundUrlValidator != null ? outboundUrlValidator : new OutboundUrlValidator("");
+        this.rlsContextHelper = rlsContextHelper;
+        this.writeTransactionTemplate = transactionManager != null ? new TransactionTemplate(transactionManager) : null;
     }
 
     public AlertDelivery dispatch(AlertRule rule, double observedValue, String summary) {
@@ -74,6 +107,7 @@ public class AlertWebhookDispatcher {
         String errorMessage = null;
 
         try {
+            outboundUrlValidator.validate(rule.getWebhookUrl(), "INVALID_WEBHOOK_URL");
             ResponseEntity<String> response = restTemplate.exchange(
                     rule.getWebhookUrl(),
                     HttpMethod.POST,
@@ -107,6 +141,15 @@ public class AlertWebhookDispatcher {
                 payloadJson,
                 errorMessage
         );
+        if (writeTransactionTemplate != null) {
+            AlertDelivery saved = writeTransactionTemplate.execute(txStatus -> {
+                if (rlsContextHelper != null) {
+                    rlsContextHelper.applyOrgContext(rule.getOrganizationId());
+                }
+                return deliveryRepository.save(delivery);
+            });
+            return saved != null ? saved : delivery;
+        }
         return deliveryRepository.save(delivery);
     }
 
@@ -186,10 +229,7 @@ public class AlertWebhookDispatcher {
     }
 
     private static RestTemplate createBoundedRestTemplate() {
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(3_000);
-        factory.setReadTimeout(5_000);
-        return new RestTemplate(factory);
+        return new RestTemplate(OutboundUrlValidator.createNonRedirectingRequestFactory(3_000, 5_000));
     }
 
     private static String truncate(String s) {

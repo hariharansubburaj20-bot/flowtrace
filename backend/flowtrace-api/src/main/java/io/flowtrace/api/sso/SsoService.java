@@ -11,6 +11,8 @@ import io.flowtrace.api.repository.OrganizationMemberRepository;
 import io.flowtrace.api.repository.OrganizationRepository;
 import io.flowtrace.api.repository.UserRepository;
 import io.flowtrace.api.security.JwtService;
+import io.flowtrace.api.security.OutboundUrlValidator;
+import io.flowtrace.api.security.RlsContextHelper;
 import io.flowtrace.api.service.AuditLogService;
 import io.flowtrace.api.service.AuthService.AuthResult;
 import io.flowtrace.api.sso.OidcSsoValidator.OidcUserIdentity;
@@ -22,6 +24,8 @@ import io.flowtrace.api.sso.SsoStateStore.StoredState;
 import io.flowtrace.common.security.Role;
 import io.flowtrace.common.security.TenantContext;
 import io.flowtrace.common.security.TenantContext.TenantPrincipal;
+import jakarta.persistence.EntityManager;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -49,8 +53,12 @@ public class SsoService {
     private final ObjectMapper objectMapper;
     private final String apiBaseUrl;
     private final String frontendUrl;
+    private final OutboundUrlValidator outboundUrlValidator;
+    private final RlsContextHelper rlsContextHelper;
+    private final EntityManager entityManager;
     private final SecureRandom secureRandom = new SecureRandom();
 
+    @Autowired
     public SsoService(
             SsoConfigRepository ssoConfigRepository,
             OrganizationRepository organizationRepository,
@@ -65,7 +73,10 @@ public class SsoService {
             AuditLogService auditLogService,
             ObjectMapper objectMapper,
             @Value("${flowtrace.sso.base-url:http://localhost:8080}") String apiBaseUrl,
-            @Value("${flowtrace.sso.frontend-url:http://localhost:5173}") String frontendUrl) {
+            @Value("${flowtrace.sso.frontend-url:http://localhost:5173}") String frontendUrl,
+            OutboundUrlValidator outboundUrlValidator,
+            RlsContextHelper rlsContextHelper,
+            EntityManager entityManager) {
         this.ssoConfigRepository = ssoConfigRepository;
         this.organizationRepository = organizationRepository;
         this.userRepository = userRepository;
@@ -80,6 +91,29 @@ public class SsoService {
         this.objectMapper = objectMapper;
         this.apiBaseUrl = trimTrailingSlash(apiBaseUrl);
         this.frontendUrl = trimTrailingSlash(frontendUrl);
+        this.outboundUrlValidator = outboundUrlValidator;
+        this.rlsContextHelper = rlsContextHelper;
+        this.entityManager = entityManager;
+    }
+
+    public SsoService(
+            SsoConfigRepository ssoConfigRepository,
+            OrganizationRepository organizationRepository,
+            UserRepository userRepository,
+            OrganizationMemberRepository memberRepository,
+            SecretsEncryptionService encryptionService,
+            SsoStateStore stateStore,
+            OidcSsoValidator oidcValidator,
+            SamlSsoValidator samlValidator,
+            PasswordEncoder passwordEncoder,
+            JwtService jwtService,
+            AuditLogService auditLogService,
+            ObjectMapper objectMapper,
+            String apiBaseUrl,
+            String frontendUrl) {
+        this(ssoConfigRepository, organizationRepository, userRepository, memberRepository, encryptionService,
+                stateStore, oidcValidator, samlValidator, passwordEncoder, jwtService, auditLogService,
+                objectMapper, apiBaseUrl, frontendUrl, new OutboundUrlValidator(""), null, null);
     }
 
     @Transactional(readOnly = true)
@@ -102,7 +136,21 @@ public class SsoService {
         Role defaultRole = request.defaultRole() != null ? request.defaultRole() : Role.ENGINEER;
         boolean enabled = request.enabled() != null ? request.enabled() : false;
 
-        if (enabled && ssoConfigRepository.existsByEmailDomainIgnoreCaseAndEnabledTrueAndOrganizationIdNot(normalizedDomain, orgId)) {
+        if (outboundUrlValidator != null) {
+            outboundUrlValidator.validateRedirectSyntax(request.ssoLoginUrl(), "INVALID_SSO_URL");
+            if (request.providerType() == SsoProviderType.OIDC) {
+                String tokenUrl = blankToNull(request.tokenOrAcsUrl());
+                if (tokenUrl != null) {
+                    outboundUrlValidator.validate(tokenUrl, "INVALID_OIDC_TOKEN_URL");
+                }
+                String jwks = blankToNull(request.jwksOrCertPem());
+                if (jwks != null && (jwks.startsWith("http://") || jwks.startsWith("https://"))) {
+                    outboundUrlValidator.validate(jwks, "INVALID_OIDC_JWKS_URL");
+                }
+            }
+        }
+
+        if (enabled && isDomainUsedByOtherOrg(normalizedDomain, orgId)) {
             throw new ApiException(
                     HttpStatus.CONFLICT,
                     "SSO_DOMAIN_CONFLICT",
@@ -176,13 +224,13 @@ public class SsoService {
             return new SsoDiscoveryResponse(false, null, null, null);
         }
 
-        return ssoConfigRepository.findByEmailDomainIgnoreCaseAndEnabledTrue(domain)
-                .flatMap(cfg -> organizationRepository.findById(cfg.getOrganizationId())
+        return findEnabledSsoDomain(domain)
+                .flatMap(match -> organizationRepository.findById(match.organizationId())
                         .map(org -> new SsoDiscoveryResponse(
                                 true,
-                                cfg.getProviderType(),
+                                match.providerType(),
                                 org.getSlug(),
-                                "/v1/auth/sso/" + cfg.getProviderType().name().toLowerCase(Locale.ROOT) + "/" + org.getSlug() + "/login"
+                                "/v1/auth/sso/" + match.providerType().name().toLowerCase(Locale.ROOT) + "/" + org.getSlug() + "/login"
                         )))
                 .orElse(new SsoDiscoveryResponse(false, null, null, null));
     }
@@ -191,6 +239,7 @@ public class SsoService {
     public String initiateOidcLogin(String orgSlug) {
         Organization org = organizationRepository.findBySlug(orgSlug)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ORG_NOT_FOUND", "Organization not found"));
+        applyOrgContext(org.getId());
         SsoConfig config = ssoConfigRepository.findByOrganizationId(org.getId())
                 .filter(c -> c.isEnabled() && c.getProviderType() == SsoProviderType.OIDC)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "SSO_NOT_ENABLED", "OIDC SSO is not enabled for this organization"));
@@ -225,6 +274,7 @@ public class SsoService {
 
         Organization org = organizationRepository.findBySlug(orgSlug)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ORG_NOT_FOUND", "Organization not found"));
+        applyOrgContext(org.getId());
         SsoConfig config = ssoConfigRepository.findByOrganizationId(org.getId())
                 .filter(c -> c.isEnabled() && c.getProviderType() == SsoProviderType.OIDC)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "SSO_NOT_ENABLED", "OIDC SSO is not enabled for this organization"));
@@ -245,6 +295,7 @@ public class SsoService {
     public String initiateSamlLogin(String orgSlug) {
         Organization org = organizationRepository.findBySlug(orgSlug)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ORG_NOT_FOUND", "Organization not found"));
+        applyOrgContext(org.getId());
         SsoConfig config = ssoConfigRepository.findByOrganizationId(org.getId())
                 .filter(c -> c.isEnabled() && c.getProviderType() == SsoProviderType.SAML)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "SSO_NOT_ENABLED", "SAML SSO is not enabled for this organization"));
@@ -274,6 +325,7 @@ public class SsoService {
 
         Organization org = organizationRepository.findBySlug(orgSlug)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ORG_NOT_FOUND", "Organization not found"));
+        applyOrgContext(org.getId());
         SsoConfig config = ssoConfigRepository.findByOrganizationId(org.getId())
                 .filter(c -> c.isEnabled() && c.getProviderType() == SsoProviderType.SAML)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "SSO_NOT_ENABLED", "SAML SSO is not enabled for this organization"));
@@ -401,6 +453,43 @@ public class SsoService {
             s = s.substring(0, s.length() - 1);
         }
         return s;
+    }
+
+    private void applyOrgContext(UUID orgId) {
+        if (rlsContextHelper != null) {
+            rlsContextHelper.applyOrgContext(orgId);
+        }
+    }
+
+    private boolean isDomainUsedByOtherOrg(String normalizedDomain, UUID currentOrgId) {
+        if (rlsContextHelper != null && rlsContextHelper.isPostgres() && entityManager != null) {
+            return findEnabledSsoDomain(normalizedDomain)
+                    .map(match -> !currentOrgId.equals(match.organizationId()))
+                    .orElse(false);
+        }
+        return ssoConfigRepository.existsByEmailDomainIgnoreCaseAndEnabledTrueAndOrganizationIdNot(normalizedDomain, currentOrgId);
+    }
+
+    private Optional<SsoDomainMatch> findEnabledSsoDomain(String domain) {
+        if (rlsContextHelper != null && rlsContextHelper.isPostgres() && entityManager != null) {
+            @SuppressWarnings("unchecked")
+            List<Object[]> rows = entityManager.createNativeQuery(
+                            "SELECT organization_id, provider_type, email_domain FROM public.lookup_enabled_sso_by_domain(:domain)")
+                    .setParameter("domain", domain)
+                    .getResultList();
+            if (rows.isEmpty()) {
+                return Optional.empty();
+            }
+            Object[] row = rows.getFirst();
+            UUID orgId = row[0] instanceof UUID u ? u : UUID.fromString(String.valueOf(row[0]));
+            SsoProviderType provider = SsoProviderType.valueOf(String.valueOf(row[1]));
+            return Optional.of(new SsoDomainMatch(orgId, provider));
+        }
+        return ssoConfigRepository.findByEmailDomainIgnoreCaseAndEnabledTrue(domain)
+                .map(cfg -> new SsoDomainMatch(cfg.getOrganizationId(), cfg.getProviderType()));
+    }
+
+    private record SsoDomainMatch(UUID organizationId, SsoProviderType providerType) {
     }
 
     private String toJson(Object value) {

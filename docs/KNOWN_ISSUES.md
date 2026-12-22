@@ -1,29 +1,27 @@
 # FlowTrace Known Issues & Limitations
 
-Version: `v0.1.1` (grounded in repository inspection at commit `95639be`).
+Version: `v0.2.0` (grounded in repository inspection).
 
 ---
 
 ## 1. Security & Production-Hardening Limitations
 
-1. **PostgreSQL RLS not enforced on live control-plane connections (HIGH):** `V1` and `V3` enable RLS on 15 tenant tables and `PostgresSecurityAndMigrationIT` verifies enforcement with a non-superuser role (`flowtrace_app`); `flowtrace-processor`'s `UsageMeteringRollupJob` calls `set_config('app.current_org_id', ?, true)`. **However,** `flowtrace-api` and `flowtrace-ingestion` do not yet execute `set_config('app.current_org_id', ...)` per request/transaction, policies allow `NULL`/`''` values, `FORCE ROW LEVEL SECURITY` is omitted, and `infra/docker-compose.yml` connects as schema owner `flowtrace`. Tenant isolation on control-plane paths today is enforced at the application layer only.
-2. **No outbound SSRF blocklist (HIGH):** `AlertWebhookDispatcher` and `IssueTrackerClient` POST to admin-configured URLs without blocking loopback, private RFC 1918, or cloud metadata (`169.254.169.254`) addresses.
+1. **Managed-PG RLS owner & existing-volume setup (MEDIUM):** `V4__runtime_rls_hardening.sql` resolves the earlier runtime RLS gap (`FORCE ROW LEVEL SECURITY`, fail-closed policies, `RlsContextHelper` + `TenantAwareJpaTransactionManager`, `flowtrace_app`, 4 `SECURITY DEFINER` functions). **Caveats:** on managed PG the owner role needs `BYPASSRLS` (or policy exemption); `infra/postgres/init.sql` only runs on fresh volumes (provision `flowtrace_app` manually on existing DBs); `ALTER DEFAULT PRIVILEGES` in `init.sql` is overridden for `audit_logs` & `flyway_schema_history` by `V4`.
+2. **Outbound SSRF DNS-rebinding TOCTOU (MEDIUM):** `OutboundUrlValidator` validates DNS-resolved IPs and disables redirects, but does **not** pin the resolved IP on the outbound socket (theoretical TOCTOU window).
 3. **No KMS/Vault or multi-key rotation (HIGH):** `JwtService` uses a single static symmetric secret (no `kid` header). `SecretsEncryptionService` derives a single AES-256-GCM key via SHA-256 (`enc:v1:`). Rotating `FLOWTRACE_MASTER_KEY` requires a maintenance window and custom re-encryption script (not yet shipped).
 4. **`SecurityStartupValidator` gated on `prod` profile:** Default `infra/docker-compose.yml` does not set `SPRING_PROFILES_ACTIVE=prod`, so weak placeholder secrets are accepted unless operators explicitly activate `prod`.
 5. **JWT passed in query string for Live Tail WS/SSE (MEDIUM):** `JwtAuthenticationFilter` accepts `?token=<jwt>` on `/ws/projects/` and `/live-tail`, risking token exposure in access logs/referer headers.
-6. **No HTTP brute-force rate limiting on auth endpoints (MEDIUM):** `/v1/auth/login` and `/v1/auth/register` lack per-IP/per-account rate limiting or account lockout.
-7. **Ingestion rate limiter fails open (MEDIUM):** `RateLimiterService.allow()` returns `true` when Redis returns `null`.
-8. **API key revocation cache window (LOW–MEDIUM):** `ApiKeyAuthService` caches valid keys in Redis for 5 minutes without explicit eviction upon `DELETE /v1/projects/{projectId}/api-keys/{keyId}`.
-9. **Plaintext internal links & shared DB creds in default Compose (MEDIUM for prod):** `infra/docker-compose.yml` mounts HTTP `nginx.conf` (not `nginx-tls.conf`), runs Kafka `PLAINTEXT`, Redis without password/TLS, and shares DB/ClickHouse credentials across services.
-10. **No per-tenant ClickHouse row policies:** ClickHouse isolation relies on mandatory `WHERE organization_id = ? AND project_id = ?` clauses in `ClickHouseAnalyticsRepository`.
+6. **Auth rate-limit proxy header caveat (LOW):** `AuthRateLimitFilter` defaults `trust-forwarded-for=false`; behind reverse proxies/load balancers configure trusted forwarded IP handling so distinct clients aren't bucketed together.
+7. **API key revocation best-effort fallback (LOW):** `ProjectService.revokeApiKey` evicts `ft:apikey:<keyHash>` from Redis via `afterCommit` sync; if Redis is unreachable at revoke time, the entry can persist up to the 5-minute TTL.
+8. **Plaintext internal links & shared ClickHouse creds in default Compose (MEDIUM for prod):** `infra/docker-compose.yml` mounts HTTP `nginx.conf` (not `nginx-tls.conf`), runs Kafka `PLAINTEXT`, Redis without password/TLS, and shares ClickHouse credentials across services.
+9. **No per-tenant ClickHouse row policies:** ClickHouse isolation relies on mandatory `WHERE organization_id = ? AND project_id = ?` clauses in `ClickHouseAnalyticsRepository`.
 
 ---
 
 ## 2. Operational, Observability & Feature Limitations
 
-1. **`flowtrace-processor` has no HTTP/Actuator endpoint:** `backend/flowtrace-processor/pom.xml` omits `spring-boot-starter-web` and `spring-boot-starter-actuator`; Compose checks liveness via `pgrep -f '/app/app.jar'`.
-2. **No Micrometer Prometheus registry:** `flowtrace-api` and `flowtrace-ingestion` expose `health,info,metrics` only (no `/actuator/prometheus`).
-3. **No automated retry/backoff queue for failed alert webhooks:** `AlertWebhookDispatcher` records `FAILED` in `alert_deliveries` after a single attempt (3s connect / 5s read timeout).
+1. **No external Grafana dashboards / alert rules bundled:** All 3 backend services now expose `/actuator/prometheus` internally (API `8080`, Ingestion `8081`, Processor `8082`; blocked externally by Nginx `^~ /actuator -> 404`), but dashboards and Alertmanager rules must be configured by the operator.
+2. **No automated retry/backoff queue for failed alert webhooks:** `AlertWebhookDispatcher` records `FAILED` in `alert_deliveries` after a single attempt (3s connect / 5s read timeout).
 4. **DLQ API tail window:** `DlqService` scans up to `500` tail records per partition and returns up to `100` records per project; older records require CLI broker inspection.
 5. **Per-project `retention_days` not wired to ClickHouse TTL:** PostgreSQL `projects.retention_days` is stored per project, while ClickHouse enforces a global `90 DAY` TTL on `flowtrace_events` (`30 DAY` on `flowtrace_kafka_lag_metrics`).
 6. **Single-node backing stores in Compose:** PostgreSQL, ClickHouse, Redis, and Kafka KRaft run single-node in `infra/docker-compose.yml` (no HA/replication).
@@ -33,8 +31,7 @@ Version: `v0.1.1` (grounded in repository inspection at commit `95639be`).
    - `demo/fintech-sandbox` has **0** automated test files (built with `-DskipTests`).
    - No Playwright/Cypress browser E2E tests exist in `frontend/`.
 9. **Local k6 ingestion latency vs script target:** Previously reported local benchmarks on a constrained `3.7 GiB` 11-container Docker Desktop host recorded **`132–185 ms` p95/p99** against the aggressive `p(95)<25` / `p(99)<50` ms thresholds in `tests/load/k6-ingestion-load.js`. Production-sized load benchmarks have not yet been executed.
-10. **Documentation & toolchain version drift:**
-    - `README.md`, `docs/ARCHITECTURE.md`, and `docs/DEVELOPMENT_STATUS.md` still mention Spring Boot `3.4.2`/`3.4.x` in a few lines, whereas `v0.1.1` POMs and `CHANGELOG.md` use Spring Boot **`3.5.16`**.
+10. **Toolchain version drift (Spring Boot `3.4.x` doc drift fixed in `v0.2.0`):**
     - `.github/workflows/ci.yml`, `release.yml`, and `security.yml` run `node-version: '20'`, and `demo/fintech-sandbox/stubs/Dockerfile` uses `node:20-alpine`, whereas `frontend/Dockerfile` uses `node:22-alpine`.
     - `backend/flowtrace-ingestion/pom.xml` pins `io.opentelemetry.proto:opentelemetry-proto:1.3.2-alpha` and `protobuf-java` `3.25.5`.
 

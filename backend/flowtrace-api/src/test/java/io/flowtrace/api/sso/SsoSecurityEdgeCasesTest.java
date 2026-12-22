@@ -22,6 +22,7 @@ import io.flowtrace.api.repository.OrganizationMemberRepository;
 import io.flowtrace.api.repository.OrganizationRepository;
 import io.flowtrace.api.repository.UserRepository;
 import io.flowtrace.api.security.JwtService;
+import io.flowtrace.api.security.OutboundUrlValidator;
 import io.flowtrace.api.service.AuditLogService;
 import io.flowtrace.common.security.Role;
 import org.junit.jupiter.api.AfterAll;
@@ -242,7 +243,7 @@ class SsoSecurityEdgeCasesTest {
 
         SsoService ssoService = new SsoService(
                 cfgRepo, orgRepo, userRepo, memberRepo, crypto, stateStore,
-                new OidcSsoValidator(RestClient.builder(), om), new SamlSsoValidator(),
+                new OidcSsoValidator(RestClient.builder(), om, new OutboundUrlValidator("127.0.0.1")), new SamlSsoValidator(),
                 encoder, jwtService, auditLogService, om,
                 "http://localhost:8080", "http://localhost:5173"
         );

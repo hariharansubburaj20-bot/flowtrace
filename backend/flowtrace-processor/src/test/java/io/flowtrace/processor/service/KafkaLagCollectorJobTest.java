@@ -36,7 +36,7 @@ class KafkaLagCollectorJobTest {
         JdbcTemplate pgJdbc = mock(JdbcTemplate.class);
         AdminClient admin = mock(AdminClient.class);
 
-        when(pgJdbc.query(contains("FROM project_kafka_mappings"), any(RowMapper.class)))
+        when(pgJdbc.query(contains("list_project_kafka_mappings_for_collector"), any(RowMapper.class)))
                 .thenReturn(List.of(
                         new KafkaMapping(orgA, projA, "payment-*", "payments.*"),
                         new KafkaMapping(orgDefault, projDefault, "*", "*")
@@ -130,9 +130,9 @@ class KafkaLagCollectorJobTest {
         JdbcTemplate pgJdbc = mock(JdbcTemplate.class);
         AdminClient admin = mock(AdminClient.class);
 
-        when(pgJdbc.query(contains("FROM project_kafka_mappings"), any(RowMapper.class)))
+        when(pgJdbc.query(contains("list_project_kafka_mappings_for_collector"), any(RowMapper.class)))
                 .thenReturn(List.of());
-        when(pgJdbc.query(contains("FROM projects"), any(RowMapper.class)))
+        when(pgJdbc.query(contains("list_projects_for_lag_fallback"), any(RowMapper.class)))
                 .thenReturn(List.of(new TenantProject(orgId, projId)));
 
         ListConsumerGroupsResult groupsResult = mock(ListConsumerGroupsResult.class);
@@ -175,9 +175,9 @@ class KafkaLagCollectorJobTest {
         JdbcTemplate pgJdbc = mock(JdbcTemplate.class);
         AdminClient admin = mock(AdminClient.class);
 
-        when(pgJdbc.query(contains("FROM project_kafka_mappings"), any(RowMapper.class)))
+        when(pgJdbc.query(contains("list_project_kafka_mappings_for_collector"), any(RowMapper.class)))
                 .thenReturn(List.of());
-        when(pgJdbc.query(contains("FROM projects"), any(RowMapper.class)))
+        when(pgJdbc.query(contains("list_projects_for_lag_fallback"), any(RowMapper.class)))
                 .thenReturn(List.of());
 
         ListConsumerGroupsResult groupsResult = mock(ListConsumerGroupsResult.class);

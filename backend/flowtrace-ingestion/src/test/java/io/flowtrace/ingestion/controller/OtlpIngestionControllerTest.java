@@ -11,6 +11,7 @@ import io.flowtrace.ingestion.service.ApiKeyAuthService.TenantKeyContext;
 import io.flowtrace.ingestion.service.IngestionService;
 import io.flowtrace.ingestion.service.OtlpTraceMapper;
 import io.flowtrace.ingestion.service.RateLimiterService;
+import io.flowtrace.ingestion.service.RateLimiterService.RateLimitDecision;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceResponse;
 import io.opentelemetry.proto.common.v1.AnyValue;
@@ -77,7 +78,7 @@ class OtlpIngestionControllerTest {
     @Test
     void shouldIngestOtlpJsonWithHexIdsMaskingAndSqlSanitization() throws Exception {
         when(apiKeyAuthService.resolve("ft_live_json_key")).thenReturn(Optional.of(tenant));
-        when(rateLimiterService.allow(eq(tenant.projectId()), anyInt())).thenReturn(true);
+        when(rateLimiterService.check(eq(tenant.projectId()), anyInt())).thenReturn(RateLimitDecision.ALLOWED);
 
         String otlpJson = """
                 {
@@ -165,7 +166,7 @@ class OtlpIngestionControllerTest {
     @Test
     void shouldIngestOtlpProtobufWithBearerAuthAndReturnProtobufResponse() throws Exception {
         when(apiKeyAuthService.resolve("ft_live_proto_key")).thenReturn(Optional.of(tenant));
-        when(rateLimiterService.allow(eq(tenant.projectId()), anyInt())).thenReturn(true);
+        when(rateLimiterService.check(eq(tenant.projectId()), anyInt())).thenReturn(RateLimitDecision.ALLOWED);
 
         byte[] traceIdBytes = HexFormat.of().parseHex("11223344556677889900aabbccddeeff");
         byte[] spanIdBytes = HexFormat.of().parseHex("0102030405060708");
@@ -219,7 +220,7 @@ class OtlpIngestionControllerTest {
     }
 
     @Test
-    void shouldReturn401WhenApiKeyInvalidAnd429WhenRateLimited() throws Exception {
+    void shouldReturn401WhenApiKeyInvalid429WhenRateLimitedAnd503WhenRateLimiterUnavailable() throws Exception {
         when(apiKeyAuthService.resolve(null)).thenReturn(Optional.empty());
         mockMvc.perform(post("/v1/otlp/v1/traces")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -227,7 +228,7 @@ class OtlpIngestionControllerTest {
                 .andExpect(status().isUnauthorized());
 
         when(apiKeyAuthService.resolve("ft_live_limited")).thenReturn(Optional.of(tenant));
-        when(rateLimiterService.allow(eq(tenant.projectId()), anyInt())).thenReturn(false);
+        when(rateLimiterService.check(eq(tenant.projectId()), anyInt())).thenReturn(RateLimitDecision.RATE_LIMITED);
 
         mockMvc.perform(post("/v1/otlp/v1/traces")
                         .header("X-FlowTrace-Key", "ft_live_limited")
@@ -235,6 +236,16 @@ class OtlpIngestionControllerTest {
                         .content("{\"resourceSpans\":[]}"))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(header().string("Retry-After", "60"));
+
+        when(rateLimiterService.check(eq(tenant.projectId()), anyInt())).thenReturn(RateLimitDecision.UNAVAILABLE);
+
+        mockMvc.perform(post("/v1/otlp/v1/traces")
+                        .header("X-FlowTrace-Key", "ft_live_limited")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"resourceSpans\":[]}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(header().string("Retry-After", "5"))
+                .andExpect(jsonPath("$.code").value("RATE_LIMITER_UNAVAILABLE"));
     }
 
     private static KeyValue kv(String key, String value) {

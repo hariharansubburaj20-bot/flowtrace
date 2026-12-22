@@ -3,6 +3,8 @@ package io.flowtrace.api.tickets;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.flowtrace.api.exception.ApiException;
+import io.flowtrace.api.security.OutboundUrlValidator;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -20,10 +22,20 @@ public class IssueTrackerClient {
 
     private final RestClient.Builder restClientBuilder;
     private final ObjectMapper objectMapper;
+    private final OutboundUrlValidator outboundUrlValidator;
 
-    public IssueTrackerClient(RestClient.Builder restClientBuilder, ObjectMapper objectMapper) {
+    @Autowired
+    public IssueTrackerClient(
+            RestClient.Builder restClientBuilder,
+            ObjectMapper objectMapper,
+            OutboundUrlValidator outboundUrlValidator) {
         this.restClientBuilder = restClientBuilder;
         this.objectMapper = objectMapper;
+        this.outboundUrlValidator = outboundUrlValidator;
+    }
+
+    public IssueTrackerClient(RestClient.Builder restClientBuilder, ObjectMapper objectMapper) {
+        this(restClientBuilder, objectMapper, new OutboundUrlValidator(""));
     }
 
     public CreatedExternalIssue createIssue(
@@ -33,7 +45,10 @@ public class IssueTrackerClient {
             String description) {
 
         String baseUrl = trimTrailingSlash(config.getBaseUrl());
-        RestClient client = restClientBuilder.build();
+        outboundUrlValidator.validate(baseUrl, "INVALID_BASE_URL");
+        RestClient client = restClientBuilder
+                .requestFactory(OutboundUrlValidator.createNonRedirectingRequestFactory(3_000, 5_000))
+                .build();
 
         return switch (config.getProvider()) {
             case JIRA -> createJiraIssue(client, baseUrl, config, decryptedAuthToken, title, description);

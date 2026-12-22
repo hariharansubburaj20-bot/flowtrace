@@ -13,12 +13,12 @@
 
     <groupId>io.flowtrace.demo</groupId>
     <artifactId>fintech-sandbox</artifactId>
-    <version>0.1.1</version>
+    <version>0.2.0</version>
     <name>FlowTrace FinTech Sandbox</name>
 
     <properties>
         <java.version>21</java.version>
-        <flowtrace.sdk.version>0.1.1</flowtrace.sdk.version>
+        <flowtrace.sdk.version>0.2.0</flowtrace.sdk.version>
         <spring-kafka.version>3.3.16</spring-kafka.version>
         <postgresql.version>42.7.15</postgresql.version>
         <jackson-bom.version>2.18.13</jackson-bom.version>

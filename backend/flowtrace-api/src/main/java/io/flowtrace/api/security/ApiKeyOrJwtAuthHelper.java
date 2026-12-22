@@ -8,9 +8,11 @@ import io.flowtrace.common.security.TenantContext;
 import io.flowtrace.common.security.TenantContext.TenantPrincipal;
 import jakarta.persistence.EntityManager;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -27,12 +29,23 @@ public class ApiKeyOrJwtAuthHelper {
 
     private final ProjectRepository projectRepository;
     private final EntityManager entityManager;
+    private final RlsContextHelper rlsContextHelper;
 
-    public ApiKeyOrJwtAuthHelper(ProjectRepository projectRepository, EntityManager entityManager) {
+    @Autowired
+    public ApiKeyOrJwtAuthHelper(
+            ProjectRepository projectRepository,
+            EntityManager entityManager,
+            RlsContextHelper rlsContextHelper) {
         this.projectRepository = projectRepository;
         this.entityManager = entityManager;
+        this.rlsContextHelper = rlsContextHelper;
     }
 
+    public ApiKeyOrJwtAuthHelper(ProjectRepository projectRepository, EntityManager entityManager) {
+        this(projectRepository, entityManager, null);
+    }
+
+    @Transactional(readOnly = true)
     public AuthScope requireProjectAccess(HttpServletRequest request, UUID projectId, Role... allowedJwtRoles) {
         TenantPrincipal principal = TenantContext.get();
         if (principal != null) {
@@ -53,22 +66,44 @@ public class ApiKeyOrJwtAuthHelper {
         }
 
         String hash = sha256Hex(rawKey.trim());
-        List<ApiKey> matches = entityManager.createQuery(
-                        "SELECT k FROM ApiKey k WHERE k.keyHash = :hash AND k.revokedAt IS NULL", ApiKey.class)
-                .setParameter("hash", hash)
-                .setMaxResults(1)
-                .getResultList();
+        UUID keyOrgId;
+        UUID keyProjectId;
 
-        if (matches.isEmpty()) {
-            throw new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_API_KEY", "Invalid or revoked API key");
+        if (rlsContextHelper != null && rlsContextHelper.isPostgres()) {
+            @SuppressWarnings("unchecked")
+            List<Object[]> rows = entityManager.createNativeQuery(
+                            "SELECT organization_id, project_id FROM public.lookup_api_key_by_hash(:hash)")
+                    .setParameter("hash", hash)
+                    .getResultList();
+            if (rows.isEmpty()) {
+                throw new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_API_KEY", "Invalid or revoked API key");
+            }
+            Object[] row = rows.getFirst();
+            keyOrgId = toUuid(row[0]);
+            keyProjectId = toUuid(row[1]);
+        } else {
+            List<ApiKey> matches = entityManager.createQuery(
+                            "SELECT k FROM ApiKey k WHERE k.keyHash = :hash AND k.revokedAt IS NULL", ApiKey.class)
+                    .setParameter("hash", hash)
+                    .setMaxResults(1)
+                    .getResultList();
+            if (matches.isEmpty()) {
+                throw new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_API_KEY", "Invalid or revoked API key");
+            }
+            ApiKey apiKey = matches.getFirst();
+            keyOrgId = apiKey.getOrganizationId();
+            keyProjectId = apiKey.getProjectId();
         }
 
-        ApiKey apiKey = matches.getFirst();
-        if (!apiKey.getProjectId().equals(projectId)) {
+        if (!keyProjectId.equals(projectId)) {
             throw new ApiException(HttpStatus.NOT_FOUND, "PROJECT_NOT_FOUND", "Project not found");
         }
 
-        return new AuthScope(apiKey.getOrganizationId(), projectId, null, Role.ENGINEER, true);
+        return new AuthScope(keyOrgId, projectId, null, Role.ENGINEER, true);
+    }
+
+    private static UUID toUuid(Object value) {
+        return value instanceof UUID uuid ? uuid : UUID.fromString(String.valueOf(value));
     }
 
     private static String extractApiKey(HttpServletRequest request) {

@@ -10,7 +10,9 @@ import io.flowtrace.api.repository.OrganizationRepository;
 import io.flowtrace.api.repository.ProjectRepository;
 import io.flowtrace.api.repository.UserRepository;
 import io.flowtrace.api.security.JwtService;
+import io.flowtrace.api.security.RlsContextHelper;
 import io.flowtrace.common.security.Role;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -29,6 +31,27 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final AuditLogService auditLogService;
+    private final RlsContextHelper rlsContextHelper;
+
+    @Autowired
+    public AuthService(
+            UserRepository userRepository,
+            OrganizationRepository organizationRepository,
+            OrganizationMemberRepository memberRepository,
+            ProjectRepository projectRepository,
+            PasswordEncoder passwordEncoder,
+            JwtService jwtService,
+            AuditLogService auditLogService,
+            RlsContextHelper rlsContextHelper) {
+        this.userRepository = userRepository;
+        this.organizationRepository = organizationRepository;
+        this.memberRepository = memberRepository;
+        this.projectRepository = projectRepository;
+        this.passwordEncoder = passwordEncoder;
+        this.jwtService = jwtService;
+        this.auditLogService = auditLogService;
+        this.rlsContextHelper = rlsContextHelper;
+    }
 
     public AuthService(
             UserRepository userRepository,
@@ -38,13 +61,8 @@ public class AuthService {
             PasswordEncoder passwordEncoder,
             JwtService jwtService,
             AuditLogService auditLogService) {
-        this.userRepository = userRepository;
-        this.organizationRepository = organizationRepository;
-        this.memberRepository = memberRepository;
-        this.projectRepository = projectRepository;
-        this.passwordEncoder = passwordEncoder;
-        this.jwtService = jwtService;
-        this.auditLogService = auditLogService;
+        this(userRepository, organizationRepository, memberRepository, projectRepository,
+                passwordEncoder, jwtService, auditLogService, null);
     }
 
     @Transactional
@@ -61,6 +79,11 @@ public class AuthService {
         User user = userRepository.save(new User(userId, email.trim(), passwordEncoder.encode(password), fullName.trim()));
 
         memberRepository.save(new OrganizationMember(UUID.randomUUID(), orgId, userId, Role.OWNER));
+
+        // Bind RLS org context before inserting tenant-scoped default project and audit log
+        if (rlsContextHelper != null) {
+            rlsContextHelper.applyOrgContext(orgId);
+        }
 
         // Provision a default project so new tenants can start instrumenting immediately
         projectRepository.save(new Project(UUID.randomUUID(), orgId, "Default Project", "PRODUCTION", 30));
