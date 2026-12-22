@@ -6,6 +6,7 @@ import io.flowtrace.ingestion.service.ApiKeyAuthService.TenantKeyContext;
 import io.flowtrace.ingestion.service.IngestionService;
 import io.flowtrace.ingestion.service.IngestionService.IngestionSummary;
 import io.flowtrace.ingestion.service.RateLimiterService;
+import io.flowtrace.ingestion.service.RateLimiterService.RateLimitDecision;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
@@ -50,10 +51,16 @@ public class IngestionController {
                     .body(Map.of("code", "INVALID_API_KEY", "message", "Invalid or revoked API key"));
         }
 
-        if (!rateLimiterService.allow(tenant.projectId(), request.events().size())) {
+        RateLimitDecision decision = rateLimiterService.check(tenant.projectId(), request.events().size());
+        if (decision == RateLimitDecision.RATE_LIMITED) {
             return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                     .header("Retry-After", "60")
                     .body(Map.of("code", "RATE_LIMIT_EXCEEDED", "message", "Project ingestion rate limit exceeded"));
+        }
+        if (decision == RateLimitDecision.UNAVAILABLE) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .header("Retry-After", "5")
+                    .body(Map.of("code", "RATE_LIMITER_UNAVAILABLE", "message", "Ingestion rate limiter unavailable; please retry"));
         }
 
         IngestionSummary summary = ingestionService.ingestBatch(tenant, request.events());

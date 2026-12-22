@@ -7,12 +7,12 @@
 
 **Understand Every Transaction. Trace Every Event. Find Every Failure.**
 
-FlowTrace is a multi-tenant distributed transaction observability SaaS platform built for engineering and QA teams running **Java 21+, Spring Boot 3.4.2, Apache Kafka 3.8, ClickHouse 24.8, PostgreSQL 16, Redis 7.4**, and React 18 / TypeScript microservices.
+FlowTrace is a multi-tenant distributed transaction observability SaaS platform built for engineering and QA teams running **Java 21+, Spring Boot 3.5.16, Apache Kafka 3.8, ClickHouse 24.8, PostgreSQL 16, Redis 7.4**, and React 18 / TypeScript microservices.
 
 > Note: Payment gateways, billing, and subscription management are intentionally excluded (`R5`); FlowTrace reports tenant quota utilization only at `/usage`.
 
 ## Architecture
-- **Control Plane & Query API (`backend/flowtrace-api`)**: Java 21, Spring Boot 3.4.2, PostgreSQL 16 (Flyway `V1`–`V3` + Row-Level Security across all 15 tenant tables), immutable audit logs, JWT Auth, Enterprise OIDC/SAML SSO, RBAC (`OWNER`, `ADMIN`, `ENGINEER`, `QA_VIEWER`), AES-256-GCM integration secret encryption, Transaction Story, Golden Baselines & CI/CD regression gate, WebSocket/SSE Live Tail, Release Markers, Smart Alerting & HMAC webhooks, Jira/Linear/GitHub ticket export, Span Comments, Kafka DLQ inspection & auditable replay, and ClickHouse Query APIs.
+- **Control Plane & Query API (`backend/flowtrace-api`)**: Java 21, Spring Boot 3.5.16, PostgreSQL 16 (Flyway `V1`–`V3` + Row-Level Security across all 15 tenant tables), immutable audit logs, JWT Auth, Enterprise OIDC/SAML SSO, RBAC (`OWNER`, `ADMIN`, `ENGINEER`, `QA_VIEWER`), AES-256-GCM integration secret encryption, Transaction Story, Golden Baselines & CI/CD regression gate, WebSocket/SSE Live Tail, Release Markers, Smart Alerting & HMAC webhooks, Jira/Linear/GitHub ticket export, Span Comments, Kafka DLQ inspection & auditable replay, and ClickHouse Query APIs.
 - **Event Ingestion (`backend/flowtrace-ingestion`)**: High-throughput async `POST /v1/ingest/events/batch` (`202 Accepted`), Redis-cached SHA-256 API key validation, per-project sliding-minute rate limiting (`429 Retry-After`), bounded gzip decompression, schema validation, Kafka buffering (`flowtrace.events.raw` + `flowtrace.events.dlq`), and native **OTLP/HTTP** (JSON & Protobuf) ingestion bridge.
 - **Stream Processor (`backend/flowtrace-processor`)**: Spring Kafka batch consumer (`MANUAL_IMMEDIATE`), deterministic exception fingerprinting, ClickHouse `ReplacingMergeTree` writer, scheduled Kafka `AdminClient` consumer-lag collector, periodic usage-metering rollup job, and Redis Live Tail publisher.
 - **Java 21 SDK (`sdk/`)**: `flowtrace-sdk-core`, `flowtrace-sdk-spring-boot-starter`, `flowtrace-sdk-kafka` — non-blocking bounded queue, W3C `traceparent` + `transactionId`/`correlationId` propagation, default sensitive-data masking, parameterized SQL/JDBC span capture, and head-based sampling (100% error override).

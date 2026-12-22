@@ -8,6 +8,7 @@ import io.flowtrace.ingestion.service.ApiKeyAuthService.TenantKeyContext;
 import io.flowtrace.ingestion.service.IngestionService;
 import io.flowtrace.ingestion.service.IngestionService.IngestionSummary;
 import io.flowtrace.ingestion.service.RateLimiterService;
+import io.flowtrace.ingestion.service.RateLimiterService.RateLimitDecision;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
 import io.opentelemetry.proto.common.v1.AnyValue;
 import io.opentelemetry.proto.common.v1.KeyValue;
@@ -86,7 +87,7 @@ class GzipRequestDecompressionFilterTest {
     void shouldDecompressGzippedBatchRequestAndPassParsedEventsToIngestionService() throws Exception {
         TenantKeyContext tenant = new TenantKeyContext(UUID.randomUUID(), UUID.randomUUID());
         when(apiKeyAuthService.resolve("ft_live_sdk_key")).thenReturn(Optional.of(tenant));
-        when(rateLimiterService.allow(eq(tenant.projectId()), anyInt())).thenReturn(true);
+        when(rateLimiterService.check(eq(tenant.projectId()), anyInt())).thenReturn(RateLimitDecision.ALLOWED);
         when(ingestionService.ingestBatch(eq(tenant), anyList())).thenReturn(new IngestionSummary(1, 0));
 
         FlowTraceEvent event = new FlowTraceEvent(
@@ -138,7 +139,7 @@ class GzipRequestDecompressionFilterTest {
     void shouldDecompressGzippedOtlpJsonAndProtobufRequests() throws Exception {
         TenantKeyContext tenant = new TenantKeyContext(UUID.randomUUID(), UUID.randomUUID());
         when(apiKeyAuthService.resolve("ft_live_otlp_key")).thenReturn(Optional.of(tenant));
-        when(rateLimiterService.allow(eq(tenant.projectId()), anyInt())).thenReturn(true);
+        when(rateLimiterService.check(eq(tenant.projectId()), anyInt())).thenReturn(RateLimitDecision.ALLOWED);
         when(ingestionService.ingestBatch(eq(tenant), anyList())).thenReturn(new IngestionSummary(1, 0));
 
         String otlpJson = """

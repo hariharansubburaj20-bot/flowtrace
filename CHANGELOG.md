@@ -3,6 +3,27 @@
 All notable changes to FlowTrace are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-22
+
+Security hardening, runtime PostgreSQL RLS enforcement, observability, and documentation release.
+
+### Security
+- **Runtime PostgreSQL Row-Level Security (`V4__runtime_rls_hardening.sql`):** Enabled `FORCE ROW LEVEL SECURITY` with fail-closed `USING`/`WITH CHECK` policies (`NULLIF(current_setting('app.current_org_id', true), '') IS NOT NULL`) across all 15 tenant tables; added least-privilege `flowtrace_app` role (`infra/postgres/init.sql`), `SELECT, INSERT`-only grants on `audit_logs`, and `REVOKE ALL` on `flyway_schema_history`; wired `RlsContextHelper` and `@Primary` `TenantAwareJpaTransactionManager` in `flowtrace-api` plus 4 narrow `SECURITY DEFINER` lookup functions (`lookup_api_key_by_hash`, `lookup_enabled_sso_by_domain`, `list_project_kafka_mappings_for_collector`, `list_projects_for_lag_fallback`) with `SET search_path = pg_catalog, public`.
+- **Outbound SSRF protection (`OutboundUrlValidator`):** Enforces `http`/`https`, forbids userinfo, blocks loopback/link-local/IMDS/RFC1918/CGNAT/IPv6 ULA/unspecified/multicast via DNS resolution (fail-closed), disables HTTP redirects, and supports explicit `FLOWTRACE_SECURITY_OUTBOUND_ALLOWLIST` (`host` or `host:port`) across `AlertWebhookDispatcher`, `IssueTrackerClient`, `OidcSsoValidator`, and `SsoService`.
+- **Auth endpoint rate limiting (`AuthRateLimitFilter`):** Added per-IP sliding-window protection on `/v1/auth/login`, `/v1/auth/register`, `/v1/auth/sso/**`, and `/v1/sso/**` (atomic Redis Lua script + bounded in-memory fallback, `429` + `Retry-After`, `trust-forwarded-for=false` default).
+- **Fail-closed ingestion rate limiting (`RateLimiterService`):** Added `RateLimitDecision` (`ALLOWED`, `RATE_LIMITED`, `UNAVAILABLE`); defaults `flowtrace.ingestion.rate-limit.fail-open=false` (`503` + `Retry-After: 5` on `null`/Redis outage; `429` + `Retry-After: 60` on quota exceeded) on both native and OTLP ingestion endpoints.
+- **Immediate API key cache eviction:** `ProjectService.revokeApiKey` evicts `ft:apikey:<keyHash>` from Redis via `afterCommit` transaction synchronization.
+- **Blocked external `/actuator` exposure:** Added `location ^~ /actuator { return 404; }` in `infra/nginx/nginx.conf` and `infra/nginx/nginx-tls.conf`.
+
+### Added
+- **Prometheus & processor observability:** Added `micrometer-registry-prometheus` across `flowtrace-api`, `flowtrace-ingestion`, and `flowtrace-processor` (exposing `health,info,metrics,prometheus`). Added `spring-boot-starter-web` and `spring-boot-starter-actuator` to `flowtrace-processor` on internal-only port `8082` and switched Compose healthcheck from `pgrep` to `curl -sf http://127.0.0.1:8082/actuator/health`.
+- **Operational & readiness documentation:** Added `AGENTS.md`, `docs/THREAT_MODEL.md`, `docs/DEPLOYMENT.md`, `docs/RUNBOOK.md`, `docs/TESTING.md`, `docs/KNOWN_ISSUES.md`, and `docs/PRODUCTION_READINESS_GATE.md` (merged earlier in PR #44) and updated them for `v0.2.0`.
+- **Tests:** Added unit/security tests (`OutboundUrlValidatorTest`, `AuthRateLimitFilterTest`, `ProjectServiceRevocationTest`, `RateLimiterServiceTest`, `ApiKeyAuthServiceTest`, `IngestionControllerTest`) and expanded `PostgresSecurityAndMigrationIT` for `V4` `FORCE ROW LEVEL SECURITY` and `SECURITY DEFINER` checks.
+
+### Fixed
+- Corrected stale Spring Boot `3.4.2`/`3.4.x` documentation drift to `3.5.16` in `README.md`, `docs/ARCHITECTURE.md`, and `docs/DEVELOPMENT_STATUS.md`.
+- Updated `infra/docker-compose.yml` and `.env.example` with `POSTGRES_OWNER_*`, `POSTGRES_APP_*`, `FLOWTRACE_SECURITY_OUTBOUND_ALLOWLIST`, and `FLOWTRACE_RATE_LIMIT_FAIL_OPEN`.
+
 ## [0.1.1] - 2026-12-22
 
 Security, container hardening, and CI/CD maintenance release.

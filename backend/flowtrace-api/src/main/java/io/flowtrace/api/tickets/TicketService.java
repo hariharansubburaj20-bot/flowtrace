@@ -9,6 +9,7 @@ import io.flowtrace.api.observability.ObservabilityDtos.SpanDetail;
 import io.flowtrace.api.observability.ObservabilityDtos.TransactionTraceDetail;
 import io.flowtrace.api.observability.ObservabilityService;
 import io.flowtrace.api.repository.ProjectRepository;
+import io.flowtrace.api.security.OutboundUrlValidator;
 import io.flowtrace.api.service.AuditLogService;
 import io.flowtrace.api.tickets.IssueTrackerClient.CreatedExternalIssue;
 import io.flowtrace.api.tickets.TicketDtos.ExportTicketRequest;
@@ -21,7 +22,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.net.URI;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -40,6 +40,7 @@ public class TicketService {
     private final ObservabilityService observabilityService;
     private final AuditLogService auditLogService;
     private final ObjectMapper objectMapper;
+    private final OutboundUrlValidator outboundUrlValidator;
 
     public TicketService(
             IssueTrackerConfigRepository configRepository,
@@ -49,7 +50,8 @@ public class TicketService {
             IssueTrackerClient issueTrackerClient,
             ObservabilityService observabilityService,
             AuditLogService auditLogService,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            OutboundUrlValidator outboundUrlValidator) {
         this.configRepository = configRepository;
         this.ticketRepository = ticketRepository;
         this.projectRepository = projectRepository;
@@ -58,6 +60,7 @@ public class TicketService {
         this.observabilityService = observabilityService;
         this.auditLogService = auditLogService;
         this.objectMapper = objectMapper;
+        this.outboundUrlValidator = outboundUrlValidator;
     }
 
     @Transactional(readOnly = true)
@@ -322,22 +325,8 @@ public class TicketService {
         return orgId;
     }
 
-    private static void validateBaseUrl(String baseUrl) {
-        if (baseUrl == null || baseUrl.isBlank()) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_BASE_URL", "Issue tracker baseUrl is required");
-        }
-        URI parsed;
-        try {
-            parsed = URI.create(baseUrl.trim());
-        } catch (IllegalArgumentException ex) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_BASE_URL", "Invalid issue tracker baseUrl");
-        }
-        String scheme = parsed.getScheme();
-        if (scheme == null
-                || (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))
-                || parsed.getHost() == null || parsed.getHost().isBlank()) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_BASE_URL", "Issue tracker baseUrl must use http:// or https:// with a valid host");
-        }
+    private void validateBaseUrl(String baseUrl) {
+        outboundUrlValidator.validate(baseUrl, "INVALID_BASE_URL");
     }
 
     private static String blankToNull(String value) {

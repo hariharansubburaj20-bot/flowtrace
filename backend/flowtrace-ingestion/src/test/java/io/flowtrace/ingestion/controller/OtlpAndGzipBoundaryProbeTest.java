@@ -12,6 +12,7 @@ import io.flowtrace.ingestion.service.ApiKeyAuthService.TenantKeyContext;
 import io.flowtrace.ingestion.service.IngestionService;
 import io.flowtrace.ingestion.service.OtlpTraceMapper;
 import io.flowtrace.ingestion.service.RateLimiterService;
+import io.flowtrace.ingestion.service.RateLimiterService.RateLimitDecision;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceResponse;
 import io.opentelemetry.proto.common.v1.AnyValue;
@@ -91,7 +92,7 @@ class OtlpAndGzipBoundaryProbeTest {
     void shouldHandleEmptyResourceSpansAndBearerAuthBoundaries() throws Exception {
         when(apiKeyAuthService.resolve("ft_live_valid")).thenReturn(Optional.of(tenant));
         when(apiKeyAuthService.resolve("invalid_token")).thenReturn(Optional.empty());
-        when(rateLimiterService.allow(eq(tenant.projectId()), anyInt())).thenReturn(true);
+        when(rateLimiterService.check(eq(tenant.projectId()), anyInt())).thenReturn(RateLimitDecision.ALLOWED);
 
         // Empty resourceSpans with valid Bearer token (lowercase scheme)
         mockMvc.perform(post("/v1/otlp/v1/traces")
@@ -131,7 +132,7 @@ class OtlpAndGzipBoundaryProbeTest {
     @Test
     void shouldRejectInvalidHexOrBase64IdsAndMalformedProtobufWith400() throws Exception {
         when(apiKeyAuthService.resolve("ft_live_valid")).thenReturn(Optional.of(tenant));
-        when(rateLimiterService.allow(eq(tenant.projectId()), anyInt())).thenReturn(true);
+        when(rateLimiterService.check(eq(tenant.projectId()), anyInt())).thenReturn(RateLimitDecision.ALLOWED);
 
         // Invalid non-hex non-base64 traceId in JSON
         String invalidTraceIdJson = """
@@ -168,7 +169,7 @@ class OtlpAndGzipBoundaryProbeTest {
     @Test
     void shouldHandleBase64AndUppercaseHexIdsAndRouteMissingIdsToDlqWithPartialSuccess() throws Exception {
         when(apiKeyAuthService.resolve("ft_live_valid")).thenReturn(Optional.of(tenant));
-        when(rateLimiterService.allow(eq(tenant.projectId()), anyInt())).thenReturn(true);
+        when(rateLimiterService.check(eq(tenant.projectId()), anyInt())).thenReturn(RateLimitDecision.ALLOWED);
 
         // Base64 traceId (S/kvNXezTaajzpKdDg5HNg== -> 4bf92f3577b34da6a3ce929d0e0e4736) + uppercase hex spanId
         String json = """
@@ -261,7 +262,7 @@ class OtlpAndGzipBoundaryProbeTest {
     @Test
     void shouldMaskBearerTokensInExceptionStacktraceAndSanitizeSqlInOtlpAttributes() throws Exception {
         when(apiKeyAuthService.resolve("ft_live_valid")).thenReturn(Optional.of(tenant));
-        when(rateLimiterService.allow(eq(tenant.projectId()), anyInt())).thenReturn(true);
+        when(rateLimiterService.check(eq(tenant.projectId()), anyInt())).thenReturn(RateLimitDecision.ALLOWED);
 
         String json = """
                 {

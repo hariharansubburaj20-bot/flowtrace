@@ -6,7 +6,7 @@
 
     <groupId>io.flowtrace</groupId>
     <artifactId>flowtrace-sdk-parent</artifactId>
-    <version>0.1.1</version>
+    <version>0.2.0</version>
     <packaging>pom</packaging>
     <name>FlowTrace Java 21 SDK Parent</name>
 

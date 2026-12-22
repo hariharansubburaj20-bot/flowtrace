@@ -5,9 +5,11 @@ import io.flowtrace.api.release.ReleaseDtos.CreateReleaseRequest;
 import io.flowtrace.api.release.ReleaseDtos.ReleaseMarkerResponse;
 import io.flowtrace.api.repository.ProjectRepository;
 import io.flowtrace.api.security.ApiKeyOrJwtAuthHelper.AuthScope;
+import io.flowtrace.api.security.RlsContextHelper;
 import io.flowtrace.api.service.AuditLogService;
 import io.flowtrace.common.security.TenantContext;
 import io.flowtrace.common.security.TenantContext.TenantPrincipal;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,14 +26,25 @@ public class ReleaseService {
     private final ReleaseMarkerRepository releaseRepository;
     private final ProjectRepository projectRepository;
     private final AuditLogService auditLogService;
+    private final RlsContextHelper rlsContextHelper;
+
+    @Autowired
+    public ReleaseService(
+            ReleaseMarkerRepository releaseRepository,
+            ProjectRepository projectRepository,
+            AuditLogService auditLogService,
+            RlsContextHelper rlsContextHelper) {
+        this.releaseRepository = releaseRepository;
+        this.projectRepository = projectRepository;
+        this.auditLogService = auditLogService;
+        this.rlsContextHelper = rlsContextHelper;
+    }
 
     public ReleaseService(
             ReleaseMarkerRepository releaseRepository,
             ProjectRepository projectRepository,
             AuditLogService auditLogService) {
-        this.releaseRepository = releaseRepository;
-        this.projectRepository = projectRepository;
-        this.auditLogService = auditLogService;
+        this(releaseRepository, projectRepository, auditLogService, null);
     }
 
     @Transactional(readOnly = true)
@@ -48,6 +61,9 @@ public class ReleaseService {
 
     @Transactional
     public ReleaseMarkerResponse createRelease(AuthScope scope, CreateReleaseRequest request) {
+        if (rlsContextHelper != null) {
+            rlsContextHelper.applyOrgContext(scope.organizationId());
+        }
         String deployedBy = trimOrNull(request.deployedBy());
         if (deployedBy == null) {
             TenantPrincipal principal = TenantContext.get();

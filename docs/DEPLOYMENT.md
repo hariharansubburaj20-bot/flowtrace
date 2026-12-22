@@ -1,6 +1,6 @@
 # FlowTrace Deployment Guide
 
-Version: `v0.1.1` (grounded in `infra/docker-compose.yml`, `.env.example`, `infra/nginx/nginx-tls.conf`, `backend/*/src/main/resources/application.yml`, and `.github/workflows/release.yml`).
+Version: `v0.2.0` (grounded in `infra/docker-compose.yml`, `.env.example`, `infra/nginx/nginx-tls.conf`, `backend/*/src/main/resources/application.yml`, and `.github/workflows/release.yml`).
 
 > **Scope note (`R5`):** No payment gateway, billing, or subscription services are deployed.
 
@@ -15,15 +15,15 @@ Version: `v0.1.1` (grounded in `infra/docker-compose.yml`, `.env.example`, `infr
 | **GHCR container release** | Staging / self-hosted production | `ghcr.io/hariharansubburaj20-bot/flowtrace-*:0.1.1` |
 | **JAR + web tarball** | VM / systemd deployments | GitHub Release assets + `flowtrace-checksums-sha256.txt` |
 
-### Published GHCR Images (`v0.1.1`)
+### Published GHCR Images (`v0.2.0`)
 From `.github/workflows/release.yml`:
-- `ghcr.io/hariharansubburaj20-bot/flowtrace-api:0.1.1`
-- `ghcr.io/hariharansubburaj20-bot/flowtrace-ingestion:0.1.1`
-- `ghcr.io/hariharansubburaj20-bot/flowtrace-processor:0.1.1`
-- `ghcr.io/hariharansubburaj20-bot/flowtrace-web:0.1.1`
-- `ghcr.io/hariharansubburaj20-bot/flowtrace-fintech-sandbox:0.1.1` (demo only; do **not** deploy to production)
+- `ghcr.io/hariharansubburaj20-bot/flowtrace-api:0.2.0`
+- `ghcr.io/hariharansubburaj20-bot/flowtrace-ingestion:0.2.0`
+- `ghcr.io/hariharansubburaj20-bot/flowtrace-processor:0.2.0`
+- `ghcr.io/hariharansubburaj20-bot/flowtrace-web:0.2.0`
+- `ghcr.io/hariharansubburaj20-bot/flowtrace-fintech-sandbox:0.2.0` (demo only; do **not** deploy to production)
 
-Non-prerelease tags also publish `<major>.<minor>` (`0.1`) and `latest`. Pin to exact immutable versions or image digests in staging/production.
+Non-prerelease tags also publish `<major>.<minor>` (`0.2`) and `latest`. Pin to exact immutable versions or image digests in staging/production.
 
 ---
 
@@ -69,7 +69,7 @@ docker compose -f infra/docker-compose.yml --profile demo up -d --build
 | `kafka` | `apache/kafka:3.8.0` (KRaft, 6 parts) | `9092` | `640m` | `-Xmx384m -Xms256m` | `kafka-topics.sh --list` |
 | `flowtrace-api` | `backend/Dockerfile` (`MODULE=flowtrace-api`) | `8080` | `384m` | `-Xmx256m -Xms128m` | `GET /actuator/health` |
 | `flowtrace-ingestion` | `backend/Dockerfile` (`MODULE=flowtrace-ingestion`) | `8081` | `320m` | `-Xmx192m -Xms96m` | `GET /actuator/health` |
-| `flowtrace-processor` | `backend/Dockerfile` (`MODULE=flowtrace-processor`) | internal | `320m` | `-Xmx192m -Xms96m` | `pgrep -f '/app/app.jar'` |
+| `flowtrace-processor` | `backend/Dockerfile` (`MODULE=flowtrace-processor`) | internal `8082` | `320m` | `-Xmx192m -Xms96m` | `GET http://127.0.0.1:8082/actuator/health` |
 | `flowtrace-web` | `frontend/Dockerfile` (`nginx-unprivileged:1.27-alpine`) | internal `8080` | `64m` | — | `http://127.0.0.1:8080/` |
 | `nginx` | `nginx:1.27-alpine` | `80` | `64m` | — | `http://127.0.0.1:80/` |
 | `demo-stubs` *(demo)* | `demo/fintech-sandbox/stubs/Dockerfile` | `8095` | `128m` | — | `http://127.0.0.1:8095/health` |
@@ -107,6 +107,10 @@ Never commit `.env`. Generate secrets with a CSPRNG (e.g., `openssl rand -base64
 | `KAFKA_BOOTSTRAP_SERVERS` | Yes | `kafka:9092` | Production cluster brokers (enable TLS/SASL) |
 | `FLOWTRACE_RAW_TOPIC` / `FLOWTRACE_DLQ_TOPIC` | Optional | `flowtrace.events.raw` / `flowtrace.events.dlq` | Topic overrides |
 | `REDIS_HOST` / `REDIS_PORT` | Yes | `redis` / `6379` | Add password/TLS config overrides via Spring env (`SPRING_DATA_REDIS_PASSWORD`, `SPRING_DATA_REDIS_SSL_ENABLED`) in prod |
+| `POSTGRES_OWNER_USER` / `POSTGRES_OWNER_PASSWORD` | Yes | `${POSTGRES_USER:flowtrace}` / dev fallback | Flyway migration & `SECURITY DEFINER` owner (`flowtrace-api`). On managed PG, ensure `BYPASSRLS` or policy exemption. |
+| `POSTGRES_APP_USER` / `POSTGRES_APP_PASSWORD` | Yes | `flowtrace_app` / dev fallback | Least-privilege `NOBYPASSRLS` runtime role (API, Ingestion, Processor). `infra/postgres/init.sql` creates it on **fresh volumes only**; rotate password and provision manually on existing volumes. |
+| `FLOWTRACE_SECURITY_OUTBOUND_ALLOWLIST` | Optional | empty `""` | Comma-separated `host` or `host:port` entries exempt from `OutboundUrlValidator` private-IP blocklist (e.g., `demo-stubs:8095` for demo only). |
+| `FLOWTRACE_RATE_LIMIT_FAIL_OPEN` | Optional | `false` | Keep `false` in prod so Redis outages return `503` + `Retry-After: 5` instead of bypassing ingestion limits. |
 | `FLOWTRACE_RATE_LIMIT_PER_MIN` | Recommended | `100000` | Per-project sliding-minute event cap |
 | `FLOWTRACE_LAG_COLLECTOR_INTERVAL_MS` | Optional | `15000` (compose) / `30000` (app default) | Kafka `AdminClient` lag polling |
 | `FLOWTRACE_USAGE_ROLLUP_INTERVAL_MS` | Optional | `15000` (compose) / `60000` (app default) | ClickHouse → PostgreSQL `usage_records` rollup |
@@ -132,17 +136,18 @@ Never commit `.env`. Generate secrets with a CSPRNG (e.g., `openssl rand -base64
 
 ## 6. Database Migration Strategy
 
-### PostgreSQL (Flyway `V1`–`V3`)
+### PostgreSQL (Flyway `V1`–`V4`)
 - `flowtrace-api` runs Flyway automatically on startup (`spring.flyway.enabled: true`, `spring.jpa.hibernate.ddl-auto: validate`).
 - Existing migrations in `backend/flowtrace-api/src/main/resources/db/migration/`:
   - `V1__init_control_plane.sql`
   - `V2__stage2_stage3_tables.sql`
   - `V3__security_hardening.sql`
+  - `V4__runtime_rls_hardening.sql` (`FORCE ROW LEVEL SECURITY`, fail-closed policies, least-privilege `flowtrace_app` grants overriding `ALTER DEFAULT PRIVILEGES` on `audit_logs` & `flyway_schema_history`, and 4 `SECURITY DEFINER` functions)
 - **Production best practices:**
-  1. Never edit already-applied migrations (`V1`–`V3`); always add `V4__...sql`.
+  1. Never edit already-applied migrations (`V1`–`V4`); always add `V5__...sql`.
   2. Prefer backward-compatible expand-and-contract migrations (add nullable column → deploy code → backfill → enforce `NOT NULL` in a later release) so image rollbacks stay safe.
   3. Take a verified PostgreSQL backup/snapshot before deploying schema migrations.
-  4. When running multiple `flowtrace-api` replicas, run Flyway once via an init job/single replica with a migration-owner DB role (and start runtime replicas with a separate `NOBYPASSRLS` role once runtime `set_config` RLS binding is implemented).
+  4. When running multiple `flowtrace-api` replicas, run Flyway once via an init job/single replica with `POSTGRES_OWNER_*`, and run app replicas with `POSTGRES_APP_*` (`flowtrace_app`). Note: `infra/postgres/init.sql` only executes on empty data volumes; existing databases must create `flowtrace_app` before applying `V4`.
 
 ### ClickHouse (`infra/clickhouse/init.sql`)
 - ClickHouse schema is **not** managed by Flyway; `init.sql` runs only when the Docker volume is empty.
@@ -154,7 +159,7 @@ Never commit `.env`. Generate secrets with a CSPRNG (e.g., `openssl rand -base64
 ## 7. Staging & Production Deployment Checklists
 
 ### Staging Checklist
-- [ ] Pin GHCR images to exact tag `0.1.1` (or SHA digest); exclude `demo-*` services.
+- [ ] Pin GHCR images to exact tag `0.2.0` (or SHA digest); exclude `demo-*` services.
 - [ ] Set `SPRING_PROFILES_ACTIVE=prod` and inject strong ≥ 32-byte `FLOWTRACE_JWT_SECRET` and `FLOWTRACE_MASTER_KEY` from a secret manager (not `.env` on disk if avoidable).
 - [ ] Configure real CA TLS cert + `nginx-tls.conf` (or cloud TLS load balancer) and restrict `FLOWTRACE_ALLOWED_ORIGINS` to staging URL.
 - [ ] Replace `demo-stubs` with staging OIDC/SAML tenant, Jira/Linear/GitHub sandbox projects, and staging webhook receiver.
@@ -162,9 +167,9 @@ Never commit `.env`. Generate secrets with a CSPRNG (e.g., `openssl rand -base64
 - [ ] Configure automated PostgreSQL and ClickHouse backups and verify at least one restore.
 
 ### Production Checklist (Additional GA Requirements)
-- [ ] Close the **HIGH** residual risks in [THREAT_MODEL.md](THREAT_MODEL.md) (active runtime PostgreSQL RLS + `NOBYPASSRLS` role + `FORCE RLS`, SSRF egress blocklist, KMS/Vault secret management & key rotation, auth endpoint rate limiting, WS/SSE token log safety).
+- [ ] Close the remaining **HIGH** residual risks in [THREAT_MODEL.md](THREAT_MODEL.md) (KMS/Vault secret management & key rotation, WS/SSE token log safety, DNS-rebinding socket pinning / egress proxy, prod `SPRING_PROFILES_ACTIVE=prod`).
 - [ ] Use managed/HA PostgreSQL 16 (Multi-AZ + PITR), ClickHouse cluster/replicated storage, Redis with auth/TLS + HA, and multi-broker Kafka (RF=3, min ISR=2, TLS/SASL) — **do not run single-node Compose data stores in production**.
-- [ ] Add Prometheus/OpenTelemetry metrics scraping & external alerting (currently `flowtrace-processor` has no HTTP/Actuator endpoint and API/Ingestion lack Micrometer Prometheus registry).
+- [ ] Scrape `/actuator/prometheus` internally on `flowtrace-api:8080`, `flowtrace-ingestion:8081`, and `flowtrace-processor:8082` (blocked externally by Nginx `location ^~ /actuator { return 404; }`) and attach dashboards/alerting.
 - [ ] Remove host port bindings for `5432`, `8123`, `9000`, `6379`, `9092`, `8080`, `8081` — expose only Nginx/ALB `443` (and `80` redirect).
 - [ ] Complete an external penetration test and live DR backup/restore drill (see [PRODUCTION_READINESS_GATE.md](PRODUCTION_READINESS_GATE.md)).
 

@@ -10,6 +10,8 @@ import com.nimbusds.jose.proc.JWSVerificationKeySelector;
 import com.nimbusds.jose.proc.SecurityContext;
 import com.nimbusds.jwt.proc.DefaultJWTProcessor;
 import io.flowtrace.api.exception.ApiException;
+import io.flowtrace.api.security.OutboundUrlValidator;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
@@ -44,10 +46,20 @@ public class OidcSsoValidator {
 
     private final RestClient.Builder restClientBuilder;
     private final ObjectMapper objectMapper;
+    private final OutboundUrlValidator outboundUrlValidator;
 
-    public OidcSsoValidator(RestClient.Builder restClientBuilder, ObjectMapper objectMapper) {
+    @Autowired
+    public OidcSsoValidator(
+            RestClient.Builder restClientBuilder,
+            ObjectMapper objectMapper,
+            OutboundUrlValidator outboundUrlValidator) {
         this.restClientBuilder = restClientBuilder;
         this.objectMapper = objectMapper;
+        this.outboundUrlValidator = outboundUrlValidator;
+    }
+
+    public OidcSsoValidator(RestClient.Builder restClientBuilder, ObjectMapper objectMapper) {
+        this(restClientBuilder, objectMapper, new OutboundUrlValidator(""));
     }
 
     public OidcUserIdentity exchangeAndValidate(
@@ -106,10 +118,15 @@ public class OidcSsoValidator {
             form.add("client_secret", clientSecret);
         }
 
+        String tokenUrl = config.getTokenOrAcsUrl().trim();
+        outboundUrlValidator.validate(tokenUrl, "INVALID_OIDC_TOKEN_URL");
+
         try {
-            RestClient client = restClientBuilder.build();
+            RestClient client = restClientBuilder
+                    .requestFactory(OutboundUrlValidator.createNonRedirectingRequestFactory(3_000, 5_000))
+                    .build();
             String tokenResponse = client.post()
-                    .uri(config.getTokenOrAcsUrl().trim())
+                    .uri(tokenUrl)
                     .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                     .accept(MediaType.APPLICATION_JSON)
                     .body(form)
@@ -135,7 +152,10 @@ public class OidcSsoValidator {
     private NimbusJwtDecoder buildDecoder(String jwksOrPem) {
         try {
             if (jwksOrPem.startsWith("http://") || jwksOrPem.startsWith("https://")) {
-                String jwksJson = restClientBuilder.build()
+                outboundUrlValidator.validate(jwksOrPem, "INVALID_OIDC_JWKS_URL");
+                String jwksJson = restClientBuilder
+                        .requestFactory(OutboundUrlValidator.createNonRedirectingRequestFactory(3_000, 5_000))
+                        .build()
                         .get()
                         .uri(jwksOrPem)
                         .accept(MediaType.APPLICATION_JSON)

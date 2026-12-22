@@ -100,8 +100,10 @@ services:
     environment:
       JAVA_TOOL_OPTIONS: "-XX:+UseG1GC -Xmx256m -Xms128m"
       POSTGRES_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-flowtrace}
-      POSTGRES_USER: ${POSTGRES_USER:-flowtrace}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-flowtrace_dev_password}
+      POSTGRES_OWNER_USER: ${POSTGRES_OWNER_USER:-${POSTGRES_USER:-flowtrace}}
+      POSTGRES_OWNER_PASSWORD: ${POSTGRES_OWNER_PASSWORD:-${POSTGRES_PASSWORD:-flowtrace_dev_password}}
+      POSTGRES_APP_USER: ${POSTGRES_APP_USER:-flowtrace_app}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:-flowtrace_app_dev_password}
       FLOWTRACE_CLICKHOUSE_URL: jdbc:ch://clickhouse:8123/${CLICKHOUSE_DB:-flowtrace}
       FLOWTRACE_CLICKHOUSE_USERNAME: ${CLICKHOUSE_USER:-flowtrace}
       FLOWTRACE_CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-flowtrace_ch_dev}
@@ -117,6 +119,7 @@ services:
       FLOWTRACE_ALERT_EVAL_MS: ${FLOWTRACE_ALERT_EVAL_MS:-20000}
       FLOWTRACE_ALLOWED_ORIGINS: ${FLOWTRACE_SECURITY_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost,http://localhost:80,https://localhost,https://localhost:443}
       FLOWTRACE_SECURITY_ALLOWED_ORIGINS: ${FLOWTRACE_SECURITY_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost,http://localhost:80,https://localhost,https://localhost:443}
+      FLOWTRACE_SECURITY_OUTBOUND_ALLOWLIST: ${FLOWTRACE_SECURITY_OUTBOUND_ALLOWLIST:-}
       FLOWTRACE_API_BASE_URL: ${FLOWTRACE_API_BASE_URL:-http://localhost}
       FLOWTRACE_FRONTEND_URL: ${FLOWTRACE_FRONTEND_URL:-http://localhost}
     depends_on:
@@ -148,12 +151,13 @@ services:
     environment:
       JAVA_TOOL_OPTIONS: "-XX:+UseG1GC -Xmx192m -Xms96m"
       POSTGRES_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-flowtrace}
-      POSTGRES_USER: ${POSTGRES_USER:-flowtrace}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-flowtrace_dev_password}
+      POSTGRES_APP_USER: ${POSTGRES_APP_USER:-flowtrace_app}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:-flowtrace_app_dev_password}
       REDIS_HOST: ${REDIS_HOST:-redis}
       REDIS_PORT: ${REDIS_PORT:-6379}
       KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
       FLOWTRACE_RATE_LIMIT_PER_MIN: ${FLOWTRACE_RATE_LIMIT_PER_MIN:-100000}
+      FLOWTRACE_RATE_LIMIT_FAIL_OPEN: ${FLOWTRACE_RATE_LIMIT_FAIL_OPEN:-false}
     depends_on:
       postgres:
         condition: service_healthy
@@ -180,13 +184,14 @@ services:
     mem_limit: 320m
     environment:
       JAVA_TOOL_OPTIONS: "-XX:+UseG1GC -Xmx192m -Xms96m"
+      SERVER_PORT: "8082"
       CLICKHOUSE_URL: jdbc:ch://clickhouse:8123/${CLICKHOUSE_DB:-flowtrace}
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-flowtrace}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-flowtrace_ch_dev}
       POSTGRES_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-flowtrace}
       FLOWTRACE_POSTGRES_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-flowtrace}
-      POSTGRES_USER: ${POSTGRES_USER:-flowtrace}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-flowtrace_dev_password}
+      POSTGRES_APP_USER: ${POSTGRES_APP_USER:-flowtrace_app}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:-flowtrace_app_dev_password}
       REDIS_HOST: ${REDIS_HOST:-redis}
       REDIS_PORT: ${REDIS_PORT:-6379}
       KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
@@ -207,7 +212,7 @@ services:
       flowtrace-api:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "pgrep -f '/app/app.jar' >/dev/null || exit 1"]
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8082/actuator/health || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 10

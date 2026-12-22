@@ -1,6 +1,6 @@
 # FlowTrace Operational Runbook
 
-Version: `v0.1.1` (grounded in repo code and `infra/` configuration).  
+Version: `v0.2.0` (grounded in repo code and `infra/` configuration).  
 Notice: All SLOs, alert thresholds, and RTO/RPO targets below are **proposed initial targets** — they have **not** been validated in a live production environment.
 
 ---
@@ -9,9 +9,9 @@ Notice: All SLOs, alert thresholds, and RTO/RPO targets below are **proposed ini
 
 | Component | Endpoint / Check | Expected Healthy Result | Gaps / Caveats |
 | --- | --- | --- | --- |
-| `flowtrace-api` | `GET http://<host>:8080/actuator/health` | `200 OK`, `{"status":"UP"}` | Exposes `health,info,metrics` only (**no `/actuator/prometheus`**). Default Actuator doesn't differentiate liveness vs readiness probe groups unless configured. |
-| `flowtrace-ingestion` | `GET http://<host>:8081/actuator/health` | `200 OK`, `{"status":"UP"}` | Same as above (no Prometheus endpoint). |
-| `flowtrace-processor` | `pgrep -f '/app/app.jar'` (Compose) | Exit code `0` | **No HTTP server or Actuator dependency** (`pom.xml` has no `spring-boot-starter-web`/`actuator`). External monitoring must rely on process liveness + Kafka consumer lag (`flowtrace-event-processor`). |
+| `flowtrace-api` | `GET http://<host>:8080/actuator/health` | `200 OK`, `{"status":"UP"}` | Exposes `health,info,metrics,prometheus` internally (blocked externally via Nginx `^~ /actuator -> 404`). |
+| `flowtrace-ingestion` | `GET http://<host>:8081/actuator/health` | `200 OK`, `{"status":"UP"}` | Exposes `health,info,metrics,prometheus` internally (blocked externally via Nginx). |
+| `flowtrace-processor` | `GET http://127.0.0.1:8082/actuator/health` (internal) | `200 OK`, `{"status":"UP"}` | Exposes `health,info,metrics,prometheus` on internal-only port `8082` (not published externally in Compose). |
 | `flowtrace-web` | `GET http://127.0.0.1:8080/` (inside container) | `200 OK` | Static SPA served by `nginx-unprivileged`. |
 | `nginx` | `GET http://<host>/` (or `https://` with TLS) | `200 OK` (or `301` on port 80 under TLS) | No dedicated `/healthz` stub configured. |
 | `postgres` | `pg_isready -U $POSTGRES_USER -d $POSTGRES_DB` | `accepting connections` | — |
@@ -132,7 +132,7 @@ docker compose -f infra/docker-compose.yml ps
 | --- | --- | --- |
 | **`FLOWTRACE_JWT_SECRET`** | 1. Generate new ≥ 32-byte random secret in secret manager.<br>2. Update env and rolling-restart `flowtrace-api`.<br>3. Users re-authenticate via `/v1/auth/login` or SSO. | **Immediate invalidation** of all active JWTs (including WS/SSE sessions) on restart. |
 | **`FLOWTRACE_MASTER_KEY`** | 1. Back up PostgreSQL before touching encrypted columns.<br>2. Run an offline/maintenance script decrypting with old key and re-encrypting with new key across: `sso_configs.client_secret_enc`, `issue_tracker_configs.auth_token_enc`, `alert_rules.webhook_secret_enc`. *(No CLI tool ships in `v0.1.1` yet.)*<br>3. Update `FLOWTRACE_MASTER_KEY` and restart `flowtrace-api`.<br>4. Test SSO discovery, ticket export, and alert webhook test delivery. | **Requires maintenance window** unless dual-key `enc:v2:` support is added; restarting with a new key before re-encrypting breaks decryption. |
-| **Project API Keys (`ft_live_*`)** | 1. Create replacement key via `POST /v1/projects/{projectId}/api-keys`.<br>2. Roll out new key to instrumented services & confirm traffic arrives.<br>3. Revoke old key via `DELETE /v1/projects/{projectId}/api-keys/{keyId}`.<br>4. **Immediate cutoff:** Evict `ft:apikey:<sha256>` from Redis (otherwise cached entry stays valid for up to **5 minutes** in `ApiKeyAuthService`). | Zero downtime when overlapped. |
+| **Project API Keys (`ft_live_*`)** | 1. Create replacement key via `POST /v1/projects/{projectId}/api-keys`.<br>2. Roll out new key to instrumented services & confirm traffic arrives.<br>3. Revoke old key via `DELETE /v1/projects/{projectId}/api-keys/{keyId}` (`ProjectService` evicts `ft:apikey:<sha256>` from Redis `afterCommit`).<br>4. If Redis was unavailable during revoke, evict `ft:apikey:<sha256>` manually (otherwise cached entry expires in up to **5 minutes**). | Zero downtime when overlapped. |
 | **DB / ClickHouse / Redis credentials** | Use blue/green or dual-user rotation (`CREATE USER` → grant → roll services → verify → `DROP USER`). Restart API, Ingestion, and Processor in sequence. | Zero downtime with dual-user rotation. |
 | **TLS Certificates** | Replace `flowtrace.crt` / `flowtrace.key` and run `docker exec flowtrace-nginx nginx -t && docker exec flowtrace-nginx nginx -s reload`. Automate renewal via ACME/cloud ACM. | Zero downtime. |
 
@@ -152,7 +152,7 @@ docker compose -f infra/docker-compose.yml ps
   ```bash
   pg_restore -h "$RESTORE_HOST" -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists "flowtrace-pg-<timestamp>.dump"
   ```
-- **Post-restore checks:** Verify `flyway_schema_history` shows versions `1, 2, 3` (`success = true`), verify `trg_prevent_audit_log_mutation` trigger exists on `audit_logs`, verify row counts across `organizations`/`users`/`projects`/`api_keys`, and test decrypting an encrypted integration secret using the matching `FLOWTRACE_MASTER_KEY`.
+- **Post-restore checks:** Verify `flyway_schema_history` shows versions `1, 2, 3, 4` (`success = true`), verify `trg_prevent_audit_log_mutation` trigger exists on `audit_logs`, verify `flowtrace_app` role exists with `NOBYPASSRLS` and `EXECUTE` on the 4 `SECURITY DEFINER` functions, verify row counts across `organizations`/`users`/`projects`/`api_keys`, and test decrypting an encrypted integration secret using the matching `FLOWTRACE_MASTER_KEY`.
 
 ### ClickHouse 24.8 (Data Plane — High Volume)
 - **Backup:** Use ClickHouse native `BACKUP DATABASE flowtrace TO Disk('backups', ...)` / S3 disk or `Altinity/clickhouse-backup` on a scheduled basis, plus underlying storage snapshots.

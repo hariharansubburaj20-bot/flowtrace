@@ -8,8 +8,8 @@ spring:
     name: flowtrace-api
   datasource:
     url: ${POSTGRES_URL:jdbc:postgresql://localhost:5432/flowtrace}
-    username: ${POSTGRES_USER:flowtrace}
-    password: ${POSTGRES_PASSWORD:flowtrace_dev_password}
+    username: ${POSTGRES_APP_USER:${POSTGRES_USER:flowtrace}}
+    password: ${POSTGRES_APP_PASSWORD:${POSTGRES_PASSWORD:flowtrace_dev_password}}
     driver-class-name: org.postgresql.Driver
   jpa:
     hibernate:
@@ -21,6 +21,8 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+    user: ${POSTGRES_OWNER_USER:${POSTGRES_USER:flowtrace}}
+    password: ${POSTGRES_OWNER_PASSWORD:${POSTGRES_PASSWORD:flowtrace_dev_password}}
   data:
     redis:
       host: ${REDIS_HOST:localhost}
@@ -44,6 +46,13 @@ flowtrace:
       expiration-seconds: ${FLOWTRACE_JWT_EXPIRATION_SECONDS:86400}
     master-key: ${FLOWTRACE_MASTER_KEY:dev-only-change-this-32-byte-master-key-2026}
     allowed-origins: ${FLOWTRACE_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:80,https://localhost,https://localhost:443}
+    outbound-allowlist: ${FLOWTRACE_SECURITY_OUTBOUND_ALLOWLIST:}
+    auth-rate-limit:
+      enabled: ${FLOWTRACE_AUTH_RATE_LIMIT_ENABLED:true}
+      max-requests: ${FLOWTRACE_AUTH_RATE_LIMIT_MAX_REQUESTS:30}
+      window-seconds: ${FLOWTRACE_AUTH_RATE_LIMIT_WINDOW_SECONDS:60}
+      max-local-entries: ${FLOWTRACE_AUTH_RATE_LIMIT_MAX_LOCAL_ENTRIES:10000}
+      trust-forwarded-for: ${FLOWTRACE_AUTH_RATE_LIMIT_TRUST_FORWARDED_FOR:false}
   kafka:
     raw-topic: ${FLOWTRACE_RAW_TOPIC:flowtrace.events.raw}
     dlq-topic: ${FLOWTRACE_DLQ_TOPIC:flowtrace.events.dlq}
@@ -60,4 +69,4 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics
+        include: health,info,metrics,prometheus

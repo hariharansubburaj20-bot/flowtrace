@@ -8,8 +8,8 @@ spring:
     name: flowtrace-ingestion
   datasource:
     url: ${POSTGRES_URL:jdbc:postgresql://localhost:5432/flowtrace}
-    username: ${POSTGRES_USER:flowtrace}
-    password: ${POSTGRES_PASSWORD:flowtrace_dev_password}
+    username: ${POSTGRES_APP_USER:${POSTGRES_USER:flowtrace}}
+    password: ${POSTGRES_APP_PASSWORD:${POSTGRES_PASSWORD:flowtrace_dev_password}}
   data:
     redis:
       host: ${REDIS_HOST:localhost}
@@ -32,9 +32,11 @@ flowtrace:
     dlq-topic: ${FLOWTRACE_DLQ_TOPIC:flowtrace.events.dlq}
     max-events-per-minute-per-project: ${FLOWTRACE_RATE_LIMIT_PER_MIN:100000}
     max-batch-size: 500
+    rate-limit:
+      fail-open: ${FLOWTRACE_RATE_LIMIT_FAIL_OPEN:false}
 
 management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics
+        include: health,info,metrics,prometheus

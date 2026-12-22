@@ -36,16 +36,14 @@ public class KafkaLagCollectorJob {
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """;
 
-    private static final String SELECT_MAPPINGS_SQL = """
+    static final String SELECT_MAPPINGS_SQL = """
             SELECT organization_id, project_id, consumer_group, topic_pattern
-            FROM project_kafka_mappings
+            FROM public.list_project_kafka_mappings_for_collector()
             """;
 
-    private static final String SELECT_SINGLE_PROJECT_SQL = """
+    static final String SELECT_SINGLE_PROJECT_SQL = """
             SELECT organization_id, id
-            FROM projects
-            ORDER BY created_at ASC
-            LIMIT 2
+            FROM public.list_projects_for_lag_fallback()
             """;
 
     private final JdbcTemplate clickHouseJdbcTemplate;

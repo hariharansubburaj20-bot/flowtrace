@@ -7,9 +7,16 @@ import io.flowtrace.api.repository.ApiKeyRepository;
 import io.flowtrace.api.repository.ProjectRepository;
 import io.flowtrace.common.security.TenantContext;
 import io.flowtrace.common.security.TenantContext.TenantPrincipal;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -23,19 +30,41 @@ import java.util.UUID;
 @Service
 public class ProjectService {
 
+    private static final Logger log = LoggerFactory.getLogger(ProjectService.class);
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    public static final String API_KEY_REDIS_PREFIX = "ft:apikey:";
 
     private final ProjectRepository projectRepository;
     private final ApiKeyRepository apiKeyRepository;
     private final AuditLogService auditLogService;
+    private final StringRedisTemplate redisTemplate;
+
+    @Autowired
+    public ProjectService(
+            ProjectRepository projectRepository,
+            ApiKeyRepository apiKeyRepository,
+            AuditLogService auditLogService,
+            ObjectProvider<StringRedisTemplate> redisTemplateProvider) {
+        this(projectRepository, apiKeyRepository, auditLogService,
+                redisTemplateProvider != null ? redisTemplateProvider.getIfAvailable() : null);
+    }
+
+    public ProjectService(
+            ProjectRepository projectRepository,
+            ApiKeyRepository apiKeyRepository,
+            AuditLogService auditLogService,
+            StringRedisTemplate redisTemplate) {
+        this.projectRepository = projectRepository;
+        this.apiKeyRepository = apiKeyRepository;
+        this.auditLogService = auditLogService;
+        this.redisTemplate = redisTemplate;
+    }
 
     public ProjectService(
             ProjectRepository projectRepository,
             ApiKeyRepository apiKeyRepository,
             AuditLogService auditLogService) {
-        this.projectRepository = projectRepository;
-        this.apiKeyRepository = apiKeyRepository;
-        this.auditLogService = auditLogService;
+        this(projectRepository, apiKeyRepository, auditLogService, (StringRedisTemplate) null);
     }
 
     @Transactional(readOnly = true)
@@ -113,6 +142,32 @@ public class ProjectService {
         key.revoke();
         apiKeyRepository.save(key);
         auditLogService.record(orgId, principal.userId(), "API_KEY_REVOKED", "API_KEY", keyId.toString(), null);
+        evictApiKeyCacheAfterCommit(key.getKeyHash());
+    }
+
+    private void evictApiKeyCacheAfterCommit(String keyHash) {
+        if (redisTemplate == null || keyHash == null || keyHash.isBlank()) {
+            return;
+        }
+        String cacheKey = API_KEY_REDIS_PREFIX + keyHash;
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    deleteApiKeyFromRedis(cacheKey);
+                }
+            });
+        } else {
+            deleteApiKeyFromRedis(cacheKey);
+        }
+    }
+
+    private void deleteApiKeyFromRedis(String cacheKey) {
+        try {
+            redisTemplate.delete(cacheKey);
+        } catch (Exception ex) {
+            log.warn("Failed to evict revoked API key cache entry from Redis: {}", ex.getMessage());
+        }
     }
 
     private static String sha256Hex(String value) {

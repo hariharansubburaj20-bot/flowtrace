@@ -1,6 +1,6 @@
 # AGENTS.md — FlowTrace Repository Guide
 
-Persistent engineering guide and operational map for coding agents and contributors working in `d:\Projects\flowtrace` (`https://github.com/hariharansubburaj20-bot/flowtrace`, current release **`v0.1.1`**, `main` @ `95639be`).
+Persistent engineering guide and operational map for coding agents and contributors working in `d:\Projects\flowtrace` (`https://github.com/hariharansubburaj20-bot/flowtrace`, current release **`v0.2.0`**).
 
 > **Scope invariant (`R5`):** Payment gateways, billing, and subscription management are **intentionally excluded**. FlowTrace reports tenant event quota utilization only (`/usage`, `GET /v1/enterprise/usage`). Do **not** add billing routes, Stripe/payment SDKs, subscription checkout flows, or `canManageBilling()` permissions. CI enforces this guardrail on every push and PR.
 
@@ -13,9 +13,9 @@ FlowTrace separates the **Control Plane** (PostgreSQL 16 + Spring Security JWT/S
 | Path | Role / Runtime | Port (compose) | Notes |
 | --- | --- | --- | --- |
 | `backend/flowtrace-common` | Shared event DTOs (`FlowTraceEvent`, `IngestedEventEnvelope`, `DlqEnvelope`, `LiveTailEvent`), `Role`, `TenantContext`, `SqlSanitizer` | library | Java 21 |
-| `backend/flowtrace-api` | Control Plane, Query API, Auth/JWT, OIDC & SAML SSO, RBAC, Baselines, Alerting, WebSocket/SSE Live Tail, Ticket Export, DLQ Replay, ClickHouse queries | `8080` | Spring Boot `3.5.16`, Flyway `V1`–`V3`, Actuator `health,info,metrics` |
-| `backend/flowtrace-ingestion` | Async `POST /v1/ingest/events/batch` (`202 Accepted`), native OTLP/HTTP (`POST /v1/otlp/v1/traces`, `POST /v1/traces`), Redis API key cache, rate limiter, bounded gzip filter | `8081` | Spring Boot `3.5.16`, `protobuf-java` `3.25.5`, `opentelemetry-proto` `1.3.2-alpha`, Actuator `health,info,metrics` |
-| `backend/flowtrace-processor` | Kafka batch consumer (`flowtrace-event-processor`, `MANUAL_IMMEDIATE`, concurrency `3`), deterministic SHA-256 exception fingerprinting, ClickHouse `ReplacingMergeTree` writer, `KafkaLagCollectorJob`, `UsageMeteringRollupJob`, `RedisLiveTailPublisher` | none (worker) | Spring Boot `3.5.16`, **no web/Actuator server** (healthcheck uses `pgrep -f '/app/app.jar'`) |
+| `backend/flowtrace-api` | Control Plane, Query API, Auth/JWT, `AuthRateLimitFilter`, OIDC & SAML SSO, RBAC, Baselines, Alerting, `OutboundUrlValidator`, WebSocket/SSE Live Tail, Ticket Export, DLQ Replay, ClickHouse queries | `8080` | Spring Boot `3.5.16`, Flyway `V1`–`V4`, Actuator `health,info,metrics,prometheus` |
+| `backend/flowtrace-ingestion` | Async `POST /v1/ingest/events/batch` (`202 Accepted`), native OTLP/HTTP (`POST /v1/otlp/v1/traces`, `POST /v1/traces`), Redis API key cache (`lookup_api_key_by_hash`), fail-closed rate limiter, bounded gzip filter | `8081` | Spring Boot `3.5.16`, `protobuf-java` `3.25.5`, `opentelemetry-proto` `1.3.2-alpha`, Actuator `health,info,metrics,prometheus` |
+| `backend/flowtrace-processor` | Kafka batch consumer (`flowtrace-event-processor`, `MANUAL_IMMEDIATE`, concurrency `3`), deterministic SHA-256 exception fingerprinting, ClickHouse `ReplacingMergeTree` writer, `KafkaLagCollectorJob`, `UsageMeteringRollupJob`, `RedisLiveTailPublisher` | `8082` (internal only) | Spring Boot `3.5.16`, Web + Actuator `health,info,metrics,prometheus` (not published externally) |
 | `sdk/flowtrace-sdk-core` | Non-blocking bounded-queue SDK, `SensitiveDataMasker`, `SqlParameterMasker`, `TraceContext` (W3C `traceparent` + `transactionId`/`correlationId`) | library | Java 21, `slf4j-api` `2.0.20`, `jackson` `2.18.13` |
 | `sdk/flowtrace-sdk-spring-boot-starter` | Auto-config, servlet filter, `RestClient` interceptor, JDBC `DataSource` proxy (`FlowTraceDataSourceBeanPostProcessor`) | library | Spring Boot `3.5.16` |
 | `sdk/flowtrace-sdk-kafka` | Producer & consumer record interceptors for Kafka trace/metadata propagation | library | `kafka-clients` `3.8.1`, `spring-kafka` `3.3.16` |
@@ -30,6 +30,7 @@ FlowTrace separates the **Control Plane** (PostgreSQL 16 + Spring Security JWT/S
   - `V1__init_control_plane.sql` — `organizations`, `users`, `organization_members`, `projects`, `api_keys`, `usage_records`, `audit_logs` + RLS on 4 tenant tables.
   - `V2__stage2_stage3_tables.sql` — `golden_baselines`, `release_markers`, `alert_rules`, `alert_deliveries`, `saved_views`, `span_comments`, `issue_tracker_configs`, `exported_tickets`, `sso_configs`, `dlq_replays`, `project_kafka_mappings`.
   - `V3__security_hardening.sql` — immutable `audit_logs` trigger (`trg_prevent_audit_log_mutation` / `prevent_audit_log_mutation()`) + RLS on the 11 Stage 2/3 tenant tables (**15 tenant tables total**).
+  - `V4__runtime_rls_hardening.sql` — `FORCE ROW LEVEL SECURITY` + fail-closed `USING`/`WITH CHECK` policies on all 15 tenant tables, least-privilege `flowtrace_app` grants (`audit_logs` `SELECT, INSERT` only, `flyway_schema_history` revoked), and 4 narrow `SECURITY DEFINER` lookup functions (`lookup_api_key_by_hash`, `lookup_enabled_sso_by_domain`, `list_project_kafka_mappings_for_collector`, `list_projects_for_lag_fallback`).
 - **ClickHouse 24.8:** `infra/clickhouse/init.sql`
   - `flowtrace.flowtrace_events` (`ReplacingMergeTree(ingested_at)`, 90-day TTL)
   - `flowtrace.flowtrace_kafka_lag_metrics` (`MergeTree()`, 30-day TTL)
@@ -40,7 +41,7 @@ FlowTrace separates the **Control Plane** (PostgreSQL 16 + Spring Security JWT/S
 
 ## 2. Exact Build, Test & Run Commands
 
-> Always build/install `sdk/` **before** `demo/fintech-sandbox/`, because the sandbox depends on `io.flowtrace:flowtrace-sdk-*:0.1.1` from `~/.m2`.
+> Always build/install `sdk/` **before** `demo/fintech-sandbox/`, because the sandbox depends on `io.flowtrace:flowtrace-sdk-*:0.2.0` from `~/.m2`.
 
 ### Bash / Linux / macOS
 ```bash
@@ -107,8 +108,8 @@ docker compose -f infra/docker-compose.yml --profile demo up -d --build
 ## 3. Coding, Security & Architecture Rules
 
 1. **Tenant isolation is mandatory:** Derive `organizationId` exclusively from verified JWT (`TenantContext`) or Redis/PostgreSQL-verified `X-FlowTrace-Key` (`TenantKeyContext`). Never trust client-supplied `organizationId`. Return `404` on cross-tenant lookups to avoid enumeration. Every ClickHouse query must filter `WHERE organization_id = ? AND project_id = ?` matching the leading sort key.
-2. **PostgreSQL RLS & schema rules:** Every new tenant-scoped table MUST have `organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE`, a Flyway migration (`V4__...sql`, never edit `V1`–`V3`), `ALTER TABLE ... ENABLE ROW LEVEL SECURITY`, a `tenant_isolation_<table>` policy, and coverage in `PostgresSecurityAndMigrationIT`. (See [THREAT_MODEL.md](docs/THREAT_MODEL.md) for the current runtime non-owner role / `set_config` caveat.)
-3. **Immutable audit logs:** Record security-relevant actions (registration, key creation/revocation, RBAC changes, DLQ replays, SSO/tracker config changes) via `AuditLogService`. Never add `UPDATE` or `DELETE` paths on `audit_logs`; PostgreSQL enforces `prevent_audit_log_mutation()`.
+2. **PostgreSQL RLS & schema rules:** Every new tenant-scoped table MUST have `organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE`, a Flyway migration (`V5__...sql`, never edit `V1`–`V4`), `ALTER TABLE ... ENABLE ROW LEVEL SECURITY` + `FORCE ROW LEVEL SECURITY`, a strict fail-closed `tenant_isolation_<table>` policy (`USING` + `WITH CHECK`), least-privilege `flowtrace_app` grants, and coverage in `PostgresSecurityAndMigrationIT`.
+3. **Immutable audit logs:** Record security-relevant actions (registration, key creation/revocation, RBAC changes, DLQ replays, SSO/tracker config changes) via `AuditLogService`. Never add `UPDATE` or `DELETE` paths on `audit_logs`; PostgreSQL enforces `prevent_audit_log_mutation()` and revokes `UPDATE`/`DELETE`/`TRUNCATE` from `flowtrace_app`.
 4. **Masking parity & sensitive data:**
    - Keep `sdk/flowtrace-sdk-core/.../SqlParameterMasker.java` and `backend/flowtrace-common/.../SqlSanitizer.java` in **1:1 parity** and test both when modifying SQL sanitization rules.
    - Maintain sensitive-key masking in `SensitiveDataMasker` (SDK), `OtlpTraceMapper` (OTLP ingestion), and `SensitiveAttributeGuard` (Golden Baseline assertions).
@@ -117,7 +118,7 @@ docker compose -f infra/docker-compose.yml --profile demo up -d --build
 6. **Containers & secrets:** All Dockerfiles must run as a **non-root `USER`** (no Trivy `DS-0002` regressions). Never commit `.env`, `.pem`, `.key`, `.crt`, `.p12`, `.jks`, or `.keystore` files (only `.env.example` is permitted).
 7. **R5 non-billing exclusion:** Never introduce `BillingPage`, `/v1/billing`, `/billing`, `canManageBilling`, `stripe`, `payment_gateway`, `subscription_plan`, or `billing_period` in `backend/`, `sdk/`, or `frontend/src/`.
 8. **Frontend safety:** Keep `IdeDeepLink` URL scheme validation (blocking `javascript:`, `data:`, `vbscript:`) and avoid `dangerouslySetInnerHTML`.
-9. **Honesty in status & docs:** Never fabricate test executions, benchmarks, compliance certifications, or production readiness scores. Note known documentation drift: `README.md`, `docs/ARCHITECTURE.md`, and `docs/DEVELOPMENT_STATUS.md` still mention Spring Boot `3.4.2`/`3.4.x` in places; actual `v0.1.1` POMs use **`3.5.16`**.
+9. **Honesty in status & docs:** Never fabricate test executions, benchmarks, compliance certifications, or production readiness scores. `v0.2.0` resolved the earlier Spring Boot `3.4.x` vs `3.5.16` drift in `README.md`, `docs/ARCHITECTURE.md`, and `docs/DEVELOPMENT_STATUS.md`.
 
 ---
 

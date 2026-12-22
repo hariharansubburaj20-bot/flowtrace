@@ -2,12 +2,16 @@ package io.flowtrace.api.alerting;
 
 import io.flowtrace.api.alerting.AlertDtos.*;
 import io.flowtrace.api.crypto.SecretsEncryptionService;
+import io.flowtrace.api.domain.Organization;
 import io.flowtrace.api.exception.ApiException;
 import io.flowtrace.api.observability.ClickHouseAnalyticsRepository;
 import io.flowtrace.api.observability.ObservabilityDtos.ErrorGroupSummary;
 import io.flowtrace.api.observability.ObservabilityDtos.KafkaPartitionLag;
 import io.flowtrace.api.observability.ObservabilityDtos.ServiceNodeMetric;
+import io.flowtrace.api.repository.OrganizationRepository;
 import io.flowtrace.api.repository.ProjectRepository;
+import io.flowtrace.api.security.OutboundUrlValidator;
+import io.flowtrace.api.security.RlsContextHelper;
 import io.flowtrace.api.service.AuditLogService;
 import io.flowtrace.common.security.TenantContext;
 import io.flowtrace.common.security.TenantContext.TenantPrincipal;
@@ -20,7 +24,6 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import java.net.URI;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -37,10 +40,13 @@ public class AlertEvaluationService {
     private final AlertRuleRepository ruleRepository;
     private final AlertDeliveryRepository deliveryRepository;
     private final ProjectRepository projectRepository;
+    private final OrganizationRepository organizationRepository;
     private final ClickHouseAnalyticsRepository chRepo;
     private final SecretsEncryptionService encryptionService;
     private final AlertWebhookDispatcher webhookDispatcher;
     private final AuditLogService auditLogService;
+    private final OutboundUrlValidator outboundUrlValidator;
+    private final RlsContextHelper rlsContextHelper;
     private final TransactionTemplate readTransactionTemplate;
     private final TransactionTemplate writeTransactionTemplate;
 
@@ -49,18 +55,24 @@ public class AlertEvaluationService {
             AlertRuleRepository ruleRepository,
             AlertDeliveryRepository deliveryRepository,
             ProjectRepository projectRepository,
+            OrganizationRepository organizationRepository,
             ClickHouseAnalyticsRepository chRepo,
             SecretsEncryptionService encryptionService,
             AlertWebhookDispatcher webhookDispatcher,
             AuditLogService auditLogService,
+            OutboundUrlValidator outboundUrlValidator,
+            RlsContextHelper rlsContextHelper,
             PlatformTransactionManager transactionManager) {
         this.ruleRepository = ruleRepository;
         this.deliveryRepository = deliveryRepository;
         this.projectRepository = projectRepository;
+        this.organizationRepository = organizationRepository;
         this.chRepo = chRepo;
         this.encryptionService = encryptionService;
         this.webhookDispatcher = webhookDispatcher;
         this.auditLogService = auditLogService;
+        this.outboundUrlValidator = outboundUrlValidator;
+        this.rlsContextHelper = rlsContextHelper;
         TransactionTemplate readTx = new TransactionTemplate(transactionManager);
         readTx.setReadOnly(true);
         this.readTransactionTemplate = readTx;
@@ -179,8 +191,24 @@ public class AlertEvaluationService {
     }
 
     public List<AlertDeliveryResponse> evaluateAllEnabledRules() {
-        List<AlertRule> enabledRules = readTransactionTemplate.execute(status -> ruleRepository.findByEnabledTrue());
-        if (enabledRules == null || enabledRules.isEmpty()) {
+        List<Organization> orgs = readTransactionTemplate.execute(status -> organizationRepository.findAll());
+        if (orgs == null || orgs.isEmpty()) {
+            return List.of();
+        }
+        List<AlertRule> enabledRules = new ArrayList<>();
+        for (Organization org : orgs) {
+            UUID orgId = org.getId();
+            List<AlertRule> orgRules = readTransactionTemplate.execute(status -> {
+                if (rlsContextHelper != null) {
+                    rlsContextHelper.applyOrgContext(orgId);
+                }
+                return ruleRepository.findByOrganizationIdAndEnabledTrue(orgId);
+            });
+            if (orgRules != null && !orgRules.isEmpty()) {
+                enabledRules.addAll(orgRules);
+            }
+        }
+        if (enabledRules.isEmpty()) {
             return List.of();
         }
         List<AlertDeliveryResponse> deliveries = new ArrayList<>();
@@ -217,6 +245,9 @@ public class AlertEvaluationService {
         }
 
         AlertRule updatedRule = writeTransactionTemplate.execute(status -> {
+            if (rlsContextHelper != null) {
+                rlsContextHelper.applyOrgContext(rule.getOrganizationId());
+            }
             AlertRule fresh = ruleRepository.findById(rule.getId()).orElse(rule);
             fresh.markTriggered(now);
             return ruleRepository.save(fresh);
@@ -268,22 +299,9 @@ public class AlertEvaluationService {
         };
     }
 
-    private static String validateWebhookUrl(String rawUrl) {
-        if (rawUrl == null || rawUrl.isBlank()) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_WEBHOOK_URL", "Webhook URL is required");
-        }
-        String trimmed = rawUrl.trim();
-        try {
-            URI uri = URI.create(trimmed);
-            String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
-            if (!"http".equals(scheme) && !"https".equals(scheme) || uri.getHost() == null) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_WEBHOOK_URL",
-                        "Webhook URL must be a valid http:// or https:// URL");
-            }
-            return trimmed;
-        } catch (IllegalArgumentException ex) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_WEBHOOK_URL", "Malformed webhook URL");
-        }
+    private String validateWebhookUrl(String rawUrl) {
+        outboundUrlValidator.validate(rawUrl, "INVALID_WEBHOOK_URL");
+        return rawUrl.trim();
     }
 
     private static AlertRuleResponse toRuleResponse(AlertRule rule) {

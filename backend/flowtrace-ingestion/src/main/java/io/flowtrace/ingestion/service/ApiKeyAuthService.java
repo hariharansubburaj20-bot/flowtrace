@@ -16,7 +16,11 @@ import java.util.UUID;
 @Service
 public class ApiKeyAuthService {
 
+    static final String LOOKUP_API_KEY_SQL =
+            "SELECT organization_id, project_id FROM public.lookup_api_key_by_hash(?)";
+
     private static final Duration CACHE_TTL = Duration.ofMinutes(5);
+    private static final Duration INVALID_CACHE_TTL = Duration.ofSeconds(30);
     private static final String CACHE_PREFIX = "ft:apikey:";
 
     private final StringRedisTemplate redisTemplate;
@@ -45,9 +49,9 @@ public class ApiKeyAuthService {
             }
         }
 
-        // Read-only fallback to PostgreSQL on cache miss (zero DB writes in ingestion path)
+        // Read-only SECURITY DEFINER lookup on PostgreSQL cache miss (safe under FORCE ROW LEVEL SECURITY)
         List<TenantKeyContext> rows = jdbcTemplate.query(
-                "SELECT organization_id, project_id FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL",
+                LOOKUP_API_KEY_SQL,
                 (rs, rowNum) -> new TenantKeyContext(
                         UUID.fromString(rs.getString("organization_id")),
                         UUID.fromString(rs.getString("project_id"))
@@ -56,7 +60,7 @@ public class ApiKeyAuthService {
         );
 
         if (rows.isEmpty()) {
-            redisTemplate.opsForValue().set(cacheKey, "INVALID", Duration.ofSeconds(30));
+            redisTemplate.opsForValue().set(cacheKey, "INVALID", INVALID_CACHE_TTL);
             return Optional.empty();
         }
 

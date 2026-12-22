@@ -8,6 +8,7 @@ import io.flowtrace.ingestion.service.IngestionService;
 import io.flowtrace.ingestion.service.IngestionService.IngestionSummary;
 import io.flowtrace.ingestion.service.OtlpTraceMapper;
 import io.flowtrace.ingestion.service.RateLimiterService;
+import io.flowtrace.ingestion.service.RateLimiterService.RateLimitDecision;
 import io.opentelemetry.proto.collector.trace.v1.ExportTracePartialSuccess;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceResponse;
 import org.springframework.http.HttpHeaders;
@@ -87,11 +88,18 @@ public class OtlpIngestionController {
         }
 
         int rateUnits = Math.max(1, events.size());
-        if (!rateLimiterService.allow(tenant.projectId(), rateUnits)) {
+        RateLimitDecision decision = rateLimiterService.check(tenant.projectId(), rateUnits);
+        if (decision == RateLimitDecision.RATE_LIMITED) {
             return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                     .header("Retry-After", "60")
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(Map.of("code", "RATE_LIMIT_EXCEEDED", "message", "Project ingestion rate limit exceeded"));
+        }
+        if (decision == RateLimitDecision.UNAVAILABLE) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .header("Retry-After", "5")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("code", "RATE_LIMITER_UNAVAILABLE", "message", "Ingestion rate limiter unavailable; please retry"));
         }
 
         IngestionSummary summary = events.isEmpty()

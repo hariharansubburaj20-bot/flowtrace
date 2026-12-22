@@ -21,6 +21,8 @@ spring:
       auto-startup: false
 
 flowtrace:
+  security:
+    outbound-allowlist: 127.0.0.1
   livetail:
     enabled: false
   alerting:

@@ -12,9 +12,11 @@ import io.flowtrace.api.observability.ObservabilityDtos.TransactionTraceDetail;
 import io.flowtrace.api.observability.ObservabilityService;
 import io.flowtrace.api.repository.ProjectRepository;
 import io.flowtrace.api.security.ApiKeyOrJwtAuthHelper.AuthScope;
+import io.flowtrace.api.security.RlsContextHelper;
 import io.flowtrace.api.service.AuditLogService;
 import io.flowtrace.common.security.TenantContext;
 import io.flowtrace.common.security.TenantContext.TenantPrincipal;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,6 +38,25 @@ public class BaselineService {
     private final ObservabilityService observabilityService;
     private final AuditLogService auditLogService;
     private final ObjectMapper objectMapper;
+    private final RlsContextHelper rlsContextHelper;
+
+    @Autowired
+    public BaselineService(
+            GoldenBaselineRepository baselineRepository,
+            ProjectRepository projectRepository,
+            ClickHouseAnalyticsRepository chRepo,
+            ObservabilityService observabilityService,
+            AuditLogService auditLogService,
+            ObjectMapper objectMapper,
+            RlsContextHelper rlsContextHelper) {
+        this.baselineRepository = baselineRepository;
+        this.projectRepository = projectRepository;
+        this.chRepo = chRepo;
+        this.observabilityService = observabilityService;
+        this.auditLogService = auditLogService;
+        this.objectMapper = objectMapper;
+        this.rlsContextHelper = rlsContextHelper;
+    }
 
     public BaselineService(
             GoldenBaselineRepository baselineRepository,
@@ -44,12 +65,8 @@ public class BaselineService {
             ObservabilityService observabilityService,
             AuditLogService auditLogService,
             ObjectMapper objectMapper) {
-        this.baselineRepository = baselineRepository;
-        this.projectRepository = projectRepository;
-        this.chRepo = chRepo;
-        this.observabilityService = observabilityService;
-        this.auditLogService = auditLogService;
-        this.objectMapper = objectMapper;
+        this(baselineRepository, projectRepository, chRepo, observabilityService,
+                auditLogService, objectMapper, null);
     }
 
     @Transactional(readOnly = true)
@@ -112,6 +129,9 @@ public class BaselineService {
 
     @Transactional(readOnly = true)
     public RegressionGateResult runRegressionGate(AuthScope scope, RegressionGateRequest request) {
+        if (rlsContextHelper != null) {
+            rlsContextHelper.applyOrgContext(scope.organizationId());
+        }
         GoldenBaseline baseline = resolveBaseline(scope, request);
         String targetTraceId = resolveTargetTraceId(scope, baseline, request);
 
