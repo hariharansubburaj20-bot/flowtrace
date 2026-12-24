@@ -18,14 +18,18 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.errors.UnknownTopicOrPartitionException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -39,7 +43,7 @@ public class DlqService {
     private static final int MAX_RECORDS_PER_PROJECT = 100;
     private static final long TAIL_WINDOW_PER_PARTITION = 500L;
     private static final long MAX_POLL_WINDOW_MS = 2000L;
-    private static final long METADATA_TIMEOUT_MS = 1500L;
+    private static final long METADATA_TIMEOUT_MS = 3000L;
 
     private final ConsumerFactory<String, String> consumerFactory;
     private final KafkaTemplate<String, String> kafkaTemplate;
@@ -49,7 +53,10 @@ public class DlqService {
     private final ObjectMapper objectMapper;
     private final String rawTopic;
     private final String dlqTopic;
+    private final TransactionTemplate readOnlyTx;
+    private final TransactionTemplate writeTx;
 
+    @Autowired
     public DlqService(
             ConsumerFactory<String, String> consumerFactory,
             KafkaTemplate<String, String> kafkaTemplate,
@@ -58,7 +65,8 @@ public class DlqService {
             AuditLogService auditLogService,
             ObjectMapper objectMapper,
             @Value("${flowtrace.kafka.raw-topic:" + FlowTraceConstants.RAW_EVENTS_TOPIC + "}") String rawTopic,
-            @Value("${flowtrace.kafka.dlq-topic:" + FlowTraceConstants.DLQ_EVENTS_TOPIC + "}") String dlqTopic) {
+            @Value("${flowtrace.kafka.dlq-topic:" + FlowTraceConstants.DLQ_EVENTS_TOPIC + "}") String dlqTopic,
+            PlatformTransactionManager transactionManager) {
         this.consumerFactory = consumerFactory;
         this.kafkaTemplate = kafkaTemplate;
         this.dlqReplayRepository = dlqReplayRepository;
@@ -67,6 +75,28 @@ public class DlqService {
         this.objectMapper = objectMapper;
         this.rawTopic = rawTopic;
         this.dlqTopic = dlqTopic;
+        if (transactionManager != null) {
+            TransactionTemplate ro = new TransactionTemplate(transactionManager);
+            ro.setReadOnly(true);
+            this.readOnlyTx = ro;
+            this.writeTx = new TransactionTemplate(transactionManager);
+        } else {
+            this.readOnlyTx = null;
+            this.writeTx = null;
+        }
+    }
+
+    public DlqService(
+            ConsumerFactory<String, String> consumerFactory,
+            KafkaTemplate<String, String> kafkaTemplate,
+            DlqReplayRepository dlqReplayRepository,
+            ProjectRepository projectRepository,
+            AuditLogService auditLogService,
+            ObjectMapper objectMapper,
+            String rawTopic,
+            String dlqTopic) {
+        this(consumerFactory, kafkaTemplate, dlqReplayRepository, projectRepository,
+                auditLogService, objectMapper, rawTopic, dlqTopic, null);
     }
 
     public List<DlqRecordDto> listDlqRecords(UUID projectId) {
@@ -77,7 +107,10 @@ public class DlqService {
         }
 
         List<String> dlqIds = envelopes.stream().map(DlqEnvelope::dlqId).toList();
-        Set<String> replayedIds = dlqReplayRepository.findReplayedDlqIds(projectId, dlqIds);
+        Set<String> replayedIds = readOnlyTx != null
+                ? readOnlyTx.execute(status -> dlqReplayRepository.findReplayedDlqIds(projectId, dlqIds))
+                : dlqReplayRepository.findReplayedDlqIds(projectId, dlqIds);
+        Set<String> safeReplayed = replayedIds != null ? replayedIds : Set.of();
 
         return envelopes.stream()
                 .map(env -> new DlqRecordDto(
@@ -87,7 +120,7 @@ public class DlqService {
                         env.reason(),
                         env.failedAt(),
                         env.rawPayload(),
-                        replayedIds.contains(env.dlqId())
+                        safeReplayed.contains(env.dlqId())
                 ))
                 .toList();
     }
@@ -125,7 +158,7 @@ public class DlqService {
             for (String dlqId : uniqueRequested) {
                 DlqEnvelope matched = byId.get(dlqId);
                 if (matched == null) {
-                    if (dlqReplayRepository.existsByProjectIdAndDlqId(projectId, dlqId)) {
+                    if (existsReplayRecord(projectId, dlqId)) {
                         skippedCount++;
                     } else {
                         failedCount++;
@@ -141,7 +174,7 @@ public class DlqService {
 
         for (DlqEnvelope env : toProcess) {
             String dlqId = env.dlqId();
-            if (dlqReplayRepository.existsByProjectIdAndDlqId(projectId, dlqId)) {
+            if (existsReplayRecord(projectId, dlqId)) {
                 skippedCount++;
                 continue;
             }
@@ -165,13 +198,18 @@ public class DlqService {
                 kafkaTemplate.send(rawTopic, key, payload).get(5, TimeUnit.SECONDS);
 
                 try {
-                    dlqReplayRepository.save(new DlqReplayRecord(
+                    DlqReplayRecord record = new DlqReplayRecord(
                             UUID.randomUUID(),
                             orgId,
                             projectId,
                             dlqId,
                             principal.userId()
-                    ));
+                    );
+                    if (writeTx != null) {
+                        writeTx.executeWithoutResult(status -> dlqReplayRepository.save(record));
+                    } else {
+                        dlqReplayRepository.save(record);
+                    }
                     replayedCount++;
                     replayedIds.add(dlqId);
                 } catch (DataIntegrityViolationException dup) {
@@ -183,20 +221,32 @@ public class DlqService {
             }
         }
 
-        auditLogService.record(
-                orgId,
-                principal.userId(),
-                "DLQ_REPLAYED",
-                "KAFKA_DLQ",
-                projectId.toString(),
-                toJson(Map.of(
-                        "projectId", projectId.toString(),
-                        "replayedCount", replayedCount,
-                        "skippedCount", skippedCount,
-                        "failedCount", failedCount,
-                        "replayedDlqIds", replayedIds
-                ))
-        );
+        String auditPayload = toJson(Map.of(
+                "projectId", projectId.toString(),
+                "replayedCount", replayedCount,
+                "skippedCount", skippedCount,
+                "failedCount", failedCount,
+                "replayedDlqIds", replayedIds
+        ));
+        if (writeTx != null) {
+            writeTx.executeWithoutResult(status -> auditLogService.record(
+                    orgId,
+                    principal.userId(),
+                    "DLQ_REPLAYED",
+                    "KAFKA_DLQ",
+                    projectId.toString(),
+                    auditPayload
+            ));
+        } else {
+            auditLogService.record(
+                    orgId,
+                    principal.userId(),
+                    "DLQ_REPLAYED",
+                    "KAFKA_DLQ",
+                    projectId.toString(),
+                    auditPayload
+            );
+        }
 
         return new DlqReplayResponse(replayedCount, skippedCount, failedCount, errors);
     }
@@ -274,9 +324,32 @@ public class DlqService {
         } catch (ApiException ex) {
             throw ex;
         } catch (Exception ex) {
+            if (isMissingTopic(ex)) {
+                log.info("Kafka DLQ topic '{}' does not exist yet for project {}; returning empty list", dlqTopic, projectId);
+                return List.of();
+            }
             log.warn("Unable to inspect Kafka DLQ for project {}: {}", projectId, ex.getMessage());
             throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "DLQ_UNAVAILABLE", "Kafka DLQ is currently unavailable");
         }
+    }
+
+    private static boolean isMissingTopic(Throwable ex) {
+        Throwable curr = ex;
+        int depth = 0;
+        while (curr != null && depth < 10) {
+            if (curr instanceof UnknownTopicOrPartitionException) {
+                return true;
+            }
+            curr = curr.getCause();
+            depth++;
+        }
+        return false;
+    }
+
+    private boolean existsReplayRecord(UUID projectId, String dlqId) {
+        return readOnlyTx != null
+                ? Boolean.TRUE.equals(readOnlyTx.execute(status -> dlqReplayRepository.existsByProjectIdAndDlqId(projectId, dlqId)))
+                : dlqReplayRepository.existsByProjectIdAndDlqId(projectId, dlqId);
     }
 
     private DlqEnvelope tryParseVerifiedEnvelope(String rawValue, UUID expectedOrgId, UUID expectedProjectId) {
@@ -328,8 +401,12 @@ public class DlqService {
 
     private UUID requireProjectAccess(UUID projectId) {
         UUID orgId = TenantContext.requireOrganizationId();
-        projectRepository.findByIdAndOrganizationId(projectId, orgId)
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "PROJECT_NOT_FOUND", "Project not found"));
+        boolean exists = readOnlyTx != null
+                ? Boolean.TRUE.equals(readOnlyTx.execute(status -> projectRepository.findByIdAndOrganizationId(projectId, orgId).isPresent()))
+                : projectRepository.findByIdAndOrganizationId(projectId, orgId).isPresent();
+        if (!exists) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "PROJECT_NOT_FOUND", "Project not found");
+        }
         return orgId;
     }
 

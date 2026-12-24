@@ -5,6 +5,7 @@ import io.flowtrace.api.repository.ProjectRepository;
 import io.flowtrace.common.security.TenantContext;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -12,6 +13,7 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/v1/projects/{projectId}/live-tail")
+@Transactional(readOnly = true)
 public class LiveTailSseController {
 
     private final ProjectRepository projectRepository;

@@ -1,3 +1,82 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+@layer base {
+  :root {
+    --ft-grid: #e2e8f0;
+    --ft-axis: #64748b;
+    --ft-surface: #ffffff;
+    --ft-surface-muted: #f8fafc;
+    --ft-border: #e2e8f0;
+    --ft-tooltip-bg: #ffffff;
+    --ft-tooltip-text: #0f172a;
+  }
+
+  .dark {
+    --ft-grid: #1e293b;
+    --ft-axis: #94a3b8;
+    --ft-surface: #0f172a;
+    --ft-surface-muted: #020617;
+    --ft-border: #1e293b;
+    --ft-tooltip-bg: #0b1120;
+    --ft-tooltip-text: #f8fafc;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(100, 116, 139, 0.35) transparent;
+  }
+
+  html,
+  body {
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  }
+
+  :focus-visible {
+    outline: 2px solid #6366f1;
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Theme-aware React Flow controls & minimap */
+.react-flow__controls {
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--ft-border);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.16);
+}
+
+.react-flow__controls-button {
+  background: var(--ft-surface);
+  color: var(--ft-axis);
+  border-bottom: 1px solid var(--ft-border);
+}
+
+.react-flow__controls-button:hover {
+  background: var(--ft-surface-muted);
+}
+
+.react-flow__controls-button svg {
+  fill: currentColor;
+}
+
+.react-flow__edge-textbg {
+  fill: var(--ft-surface);
+}
+
+.react-flow__edge-text {
+  fill: var(--ft-tooltip-text);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.react-flow__attribution {
+  background: transparent;
+  color: var(--ft-axis);
+  opacity: 0.65;
+}
