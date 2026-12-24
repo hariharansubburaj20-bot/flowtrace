@@ -4,8 +4,11 @@ import io.flowtrace.api.exception.ApiException;
 import io.flowtrace.api.observability.ObservabilityDtos.*;
 import io.flowtrace.api.repository.ProjectRepository;
 import io.flowtrace.common.security.TenantContext;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -18,10 +21,26 @@ public class ObservabilityService {
 
     private final ProjectRepository projectRepository;
     private final ClickHouseAnalyticsRepository chRepo;
+    private final TransactionTemplate readOnlyTx;
 
-    public ObservabilityService(ProjectRepository projectRepository, ClickHouseAnalyticsRepository chRepo) {
+    @Autowired
+    public ObservabilityService(
+            ProjectRepository projectRepository,
+            ClickHouseAnalyticsRepository chRepo,
+            PlatformTransactionManager transactionManager) {
         this.projectRepository = projectRepository;
         this.chRepo = chRepo;
+        if (transactionManager != null) {
+            TransactionTemplate tx = new TransactionTemplate(transactionManager);
+            tx.setReadOnly(true);
+            this.readOnlyTx = tx;
+        } else {
+            this.readOnlyTx = null;
+        }
+    }
+
+    public ObservabilityService(ProjectRepository projectRepository, ClickHouseAnalyticsRepository chRepo) {
+        this(projectRepository, chRepo, null);
     }
 
     public List<TransactionSummary> searchTransactions(
@@ -257,8 +276,12 @@ public class ObservabilityService {
 
     private UUID requireProjectAccess(UUID projectId) {
         UUID orgId = TenantContext.requireOrganizationId();
-        projectRepository.findByIdAndOrganizationId(projectId, orgId)
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "PROJECT_NOT_FOUND", "Project not found"));
+        boolean exists = readOnlyTx != null
+                ? Boolean.TRUE.equals(readOnlyTx.execute(status -> projectRepository.findByIdAndOrganizationId(projectId, orgId).isPresent()))
+                : projectRepository.findByIdAndOrganizationId(projectId, orgId).isPresent();
+        if (!exists) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "PROJECT_NOT_FOUND", "Project not found");
+        }
         return orgId;
     }
 }

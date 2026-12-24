@@ -5,12 +5,15 @@ import io.flowtrace.api.security.JwtService;
 import io.flowtrace.common.security.TenantContext;
 import io.flowtrace.common.security.TenantContext.TenantPrincipal;
 import io.jsonwebtoken.JwtException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.server.ServerHttpRequest;
 import org.springframework.http.server.ServerHttpResponse;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.socket.WebSocketHandler;
 import org.springframework.web.socket.config.annotation.EnableWebSocket;
@@ -35,11 +38,14 @@ public class LiveTailWebSocketConfig implements WebSocketConfigurer {
     private final JwtService jwtService;
     private final ProjectRepository projectRepository;
     private final String[] allowedOrigins;
+    private final TransactionTemplate readOnlyTx;
 
+    @Autowired
     public LiveTailWebSocketConfig(
             LiveTailWebSocketHandler webSocketHandler,
             JwtService jwtService,
             ProjectRepository projectRepository,
+            PlatformTransactionManager transactionManager,
             @Value("${flowtrace.security.allowed-origins:http://localhost:5173,http://localhost:80,https://localhost,https://localhost:443}") String allowedOriginsRaw) {
         this.webSocketHandler = webSocketHandler;
         this.jwtService = jwtService;
@@ -48,6 +54,21 @@ public class LiveTailWebSocketConfig implements WebSocketConfigurer {
                 .map(String::trim)
                 .filter(s -> !s.isEmpty())
                 .toArray(String[]::new);
+        if (transactionManager != null) {
+            TransactionTemplate tx = new TransactionTemplate(transactionManager);
+            tx.setReadOnly(true);
+            this.readOnlyTx = tx;
+        } else {
+            this.readOnlyTx = null;
+        }
+    }
+
+    public LiveTailWebSocketConfig(
+            LiveTailWebSocketHandler webSocketHandler,
+            JwtService jwtService,
+            ProjectRepository projectRepository,
+            String allowedOriginsRaw) {
+        this(webSocketHandler, jwtService, projectRepository, null, allowedOriginsRaw);
     }
 
     @Override
@@ -82,9 +103,26 @@ public class LiveTailWebSocketConfig implements WebSocketConfigurer {
                 return false;
             }
 
-            boolean ownedByOrg = projectRepository
-                    .findByIdAndOrganizationId(projectId, principal.organizationId())
-                    .isPresent();
+            TenantPrincipal prev = TenantContext.get();
+            boolean ownedByOrg;
+            try {
+                TenantContext.set(principal);
+                if (readOnlyTx != null) {
+                    ownedByOrg = Boolean.TRUE.equals(readOnlyTx.execute(status -> projectRepository
+                            .findByIdAndOrganizationId(projectId, principal.organizationId())
+                            .isPresent()));
+                } else {
+                    ownedByOrg = projectRepository
+                            .findByIdAndOrganizationId(projectId, principal.organizationId())
+                            .isPresent();
+                }
+            } finally {
+                if (prev != null) {
+                    TenantContext.set(prev);
+                } else {
+                    TenantContext.clear();
+                }
+            }
             if (!ownedByOrg) {
                 response.setStatusCode(HttpStatus.NOT_FOUND);
                 return false;

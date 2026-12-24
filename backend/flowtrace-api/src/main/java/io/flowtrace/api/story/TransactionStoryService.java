@@ -9,8 +9,11 @@ import io.flowtrace.api.repository.ProjectRepository;
 import io.flowtrace.api.story.TransactionStoryDtos.TransactionStoryResponse;
 import io.flowtrace.api.story.TransactionStoryDtos.TransactionStoryStep;
 import io.flowtrace.common.security.TenantContext;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -26,20 +29,41 @@ public class TransactionStoryService {
     private final ProjectRepository projectRepository;
     private final ClickHouseAnalyticsRepository chRepo;
     private final ObservabilityService observabilityService;
+    private final TransactionTemplate readOnlyTx;
+
+    @Autowired
+    public TransactionStoryService(
+            ProjectRepository projectRepository,
+            ClickHouseAnalyticsRepository chRepo,
+            ObservabilityService observabilityService,
+            PlatformTransactionManager transactionManager) {
+        this.projectRepository = projectRepository;
+        this.chRepo = chRepo;
+        this.observabilityService = observabilityService;
+        if (transactionManager != null) {
+            TransactionTemplate tx = new TransactionTemplate(transactionManager);
+            tx.setReadOnly(true);
+            this.readOnlyTx = tx;
+        } else {
+            this.readOnlyTx = null;
+        }
+    }
 
     public TransactionStoryService(
             ProjectRepository projectRepository,
             ClickHouseAnalyticsRepository chRepo,
             ObservabilityService observabilityService) {
-        this.projectRepository = projectRepository;
-        this.chRepo = chRepo;
-        this.observabilityService = observabilityService;
+        this(projectRepository, chRepo, observabilityService, null);
     }
 
     public TransactionStoryResponse getTransactionStory(UUID projectId, String traceId) {
         UUID orgId = TenantContext.requireOrganizationId();
-        projectRepository.findByIdAndOrganizationId(projectId, orgId)
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "PROJECT_NOT_FOUND", "Project not found"));
+        boolean exists = readOnlyTx != null
+                ? Boolean.TRUE.equals(readOnlyTx.execute(status -> projectRepository.findByIdAndOrganizationId(projectId, orgId).isPresent()))
+                : projectRepository.findByIdAndOrganizationId(projectId, orgId).isPresent();
+        if (!exists) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "PROJECT_NOT_FOUND", "Project not found");
+        }
 
         List<SpanDetail> rawSpans = chRepo.findSpansByTraceId(orgId, projectId, traceId);
         if (rawSpans.isEmpty()) {
