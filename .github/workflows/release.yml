@@ -121,7 +121,7 @@ jobs:
 
       - name: Publish GitHub Release
         if: steps.meta.outputs.is_tag == 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
           prerelease: ${{ steps.meta.outputs.is_prerelease == 'true' }}
